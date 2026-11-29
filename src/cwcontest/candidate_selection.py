@@ -25,8 +25,9 @@ def evaluate_candidates(storage: DesktopStorage, settings: DesktopSettings,
     The caller must invalidate `radio` immediately on any CI-V read error.
     """
     if radio is None:
-        return [CandidateDecision(call, False, "CI-V未接続・取得失敗") for call in callsigns]
-    if not radio.eligible_for(settings.contest_id):
+        return [CandidateDecision(call, False, "周波数未確定・取得失敗") for call in callsigns]
+    if not radio.eligible_for(settings.contest_id,
+                              include_vhf_uhf=settings.radio_state_source == "MANUAL"):
         return [CandidateDecision(call, False, "CWモード/コンテスト周波数帯を要確認") for call in callsigns]
     if not settings.contest_window:
         return [CandidateDecision(call, False, "コンテスト期間未設定") for call in callsigns]

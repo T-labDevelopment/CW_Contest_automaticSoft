@@ -65,10 +65,12 @@ class RadioState:
     def frequency_label(self) -> str:
         return f"{self.frequency_hz / 1_000_000:.6f} MHz"
 
-    def eligible_for(self, contest_id: str) -> bool:
+    def eligible_for(self, contest_id: str, *, include_vhf_uhf: bool = False) -> bool:
         from .core import ALLOWED_BANDS
-        # IC-7300 has no 144/430 MHz transmitter; never mark those bands eligible.
-        return bool(self.cw_mode and self.band in {"1.9", "3.5", "7", "14", "21", "28", "50"}
+        # Legacy CI-V caller is conservative for IC-7300. Confirmed manual
+        # frequency can select any band in the contest rule table.
+        supported = set(CONTEST_CW_RANGES) if include_vhf_uhf else {"1.9", "3.5", "7", "14", "21", "28", "50"}
+        return bool(self.cw_mode and self.band in supported
                     and self.band in ALLOWED_BANDS.get(contest_id, ())
                     and self.in_cw_contest_segment and not self.edge_warning)
 

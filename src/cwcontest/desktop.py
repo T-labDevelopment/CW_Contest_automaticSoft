@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .core import ALLOWED_BANDS, JST, LogValidationError, QSO
-from .desktop_data import DesktopSettings, DesktopStorage, summarize_live_log
+from .desktop_data import DesktopSettings, DesktopStorage, summarize_live_log, manual_radio_state, MANUAL_RADIO_MODEL
 from .contest_radio import RadioState
 from .radio_monitor import RadioMonitor, RadioUpdate
 from .icom_models import MODELS, BY_NAME
@@ -33,14 +33,16 @@ class DesktopApp:
         self.notice_var = tk.StringVar(value="送信禁止 / 単一トーン受信は実験版。QSOは手動確定のみ")
         self._log_stamp: tuple | None = None
         self._closing = False
+        self._pending_afters: set[str] = set()
         self.radio_state: RadioState | None = None
+        self._manual_confirmed = False  # explicitly per-session, never persisted
         self.radio_monitor: RadioMonitor | None = None
         self.radio_events: Queue[RadioUpdate] = Queue()
         self.selected_station: str | None = None  # stale candidates invalidated on band changes
         self.candidate_tracker = CandidateTracker()
         self.rx_monitor: AudioDecodeMonitor | None = None
         self.rx_events: Queue[ReceiveUpdate] = Queue()
-        self.rx_var = tk.StringVar(value="USB CW受信停止中（送信禁止）")
+        self.rx_var = tk.StringVar(value="PC CW受信停止中（送信禁止）")
         self.rx_text_var = tk.StringVar(value="最後の復号: --")
         self.audio_device_var = tk.StringVar(value="")
         self.audio_tone_var = tk.StringVar(value="700")
@@ -52,6 +54,12 @@ class DesktopApp:
         self.radio_model_var = tk.StringVar(value="IC-7300")
         self.civ_transport_var = tk.StringVar(value="USB")
         self.address_override_var = tk.StringVar()
+        self.radio_state_source_var = tk.StringVar(value="CIV")
+        self.manual_frequency_var = tk.StringVar()
+        self.manual_mode_var = tk.StringVar(value="CW")
+        self.audio_source_var = tk.StringVar(value="USB_AUDIO")
+        self.keying_source_var = tk.StringVar(value="CIV")
+        self.keying_port_var = tk.StringVar()
         self.radio_ident_var = tk.StringVar(value="無線機未確認（送信禁止）")
         self.verified_radio_model: str | None = None
         self.start_var = tk.StringVar()
@@ -80,21 +88,42 @@ class DesktopApp:
                 self.radio_model_var.set(loaded.radio_model)
                 self.civ_transport_var.set(loaded.civ_transport)
                 self.address_override_var.set(loaded.civ_address_override)
+                self.radio_state_source_var.set(loaded.radio_state_source)
+                self.manual_frequency_var.set(loaded.manual_frequency_mhz)
+                self.manual_mode_var.set(loaded.manual_cw_mode)
+                self.audio_source_var.set(loaded.audio_source)
+                self.keying_source_var.set(loaded.keying_source)
+                self.keying_port_var.set(loaded.keying_port)
                 self.audio_tone_var.set(str(loaded.cw_tone_hz))
                 self.audio_device_var.set(str(loaded.audio_device) if loaded.audio_device >= 0 else "")
         except LogValidationError as exc:
             messagebox.showwarning("設定読み込み", str(exc), parent=self.root)
         self._refresh_band_choices()
         self._update_transport_buttons()
+        self._update_source_controls()
+        # A manual frequency is only valid after an explicit click this session.
+        for variable in (self.manual_frequency_var, self.manual_mode_var, self.band_var):
+            variable.trace_add("write", self._invalidate_manual_on_edit)
         self.open_log_window()
-        self.root.after(1000, self._poll_log)
-        self.root.after(200, self._poll_radio_events)
-        self.root.after(300, self._poll_rx_events)
+        self._schedule_poll(1000, self._poll_log)
+        self._schedule_poll(200, self._poll_radio_events)
+        self._schedule_poll(300, self._poll_rx_events)
+
+    def _schedule_poll(self, delay_ms: int, callback):
+        if self._closing:
+            return
+        holder = [""]
+        def invoke():
+            self._pending_afters.discard(holder[0])
+            if not self._closing:
+                callback()
+        holder[0] = self.root.after(delay_ms, invoke)
+        self._pending_afters.add(holder[0])
 
     def _configure_root(self):
         self.root.title("ICOM CWコンテスト - 設定")
-        self.root.geometry("680x875+60+70")
-        self.root.minsize(610, 795)
+        self.root.geometry("720x1000+45+45")
+        self.root.minsize(640, 880)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         try:
             ttk.Style(self.root).theme_use("vista" if os.name == "nt" else "clam")
@@ -102,8 +131,22 @@ class DesktopApp:
             pass
 
     def _create_settings_ui(self):
-        wrapper = ttk.Frame(self.root, padding=16)
-        wrapper.pack(fill="both", expand=True)
+        viewport = ttk.Frame(self.root)
+        viewport.pack(fill="both", expand=True)
+        self.form_canvas = tk.Canvas(viewport, borderwidth=0, highlightthickness=0)
+        self.form_scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.form_canvas.yview)
+        self.form_canvas.configure(yscrollcommand=self.form_scrollbar.set)
+        self.form_scrollbar.pack(side="right", fill="y")
+        self.form_canvas.pack(side="left", fill="both", expand=True)
+        wrapper = ttk.Frame(self.form_canvas, padding=16)
+        canvas_window = self.form_canvas.create_window((0, 0), window=wrapper, anchor="nw")
+        wrapper.bind("<Configure>", lambda _e: self.form_canvas.configure(
+            scrollregion=self.form_canvas.bbox("all")))
+        self.form_canvas.bind("<Configure>", lambda e: self.form_canvas.itemconfigure(
+            canvas_window, width=e.width))
+        self.root.bind("<MouseWheel>", self._on_mousewheel)
+        self.root.bind("<Button-4>", lambda _e: self.form_canvas.yview_scroll(-1, "units"))
+        self.root.bind("<Button-5>", lambda _e: self.form_canvas.yview_scroll(1, "units"))
         ttk.Label(wrapper, text="ICOM / CWコンテスト", font=("Yu Gothic UI" if os.name == "nt" else "TkDefaultFont", 15, "bold")).pack(anchor="w")
         ttk.Label(wrapper, text="自局設定（設定値は次回起動時も保持）").pack(anchor="w", pady=(3, 10))
         form = ttk.LabelFrame(wrapper, text="送信局・コンテスト情報", padding=12)
@@ -130,7 +173,7 @@ class DesktopApp:
         ttk.Label(model_line, text="想定無線機").pack(side="left", padx=(0, 8))
         self.radio_model_box = ttk.Combobox(model_line, textvariable=self.radio_model_var,
                                             state="readonly", width=22,
-                                            values=[x.name for x in MODELS])
+                                            values=[x.name for x in MODELS] + [MANUAL_RADIO_MODEL])
         self.radio_model_box.pack(side="left")
         self.radio_model_box.bind("<<ComboboxSelected>>", self._on_radio_model_change)
         ttk.Label(model_line, text="アドレス変更時").pack(side="left", padx=(12, 5))
@@ -148,13 +191,41 @@ class DesktopApp:
         line.pack(fill="x", pady=(7, 0))
         ttk.Label(line, text="COMポート").pack(side="left", padx=(0, 7))
         ttk.Entry(line, textvariable=self.civ_var, width=11).pack(side="left", padx=(0, 9))
-        ttk.Button(line, text="無線機確認", command=self._connect_radio).pack(side="left")
+        self.radio_connect_button = ttk.Button(line, text="無線機確認", command=self._connect_radio)
+        self.radio_connect_button.pack(side="left")
         ttk.Button(line, text="切断", command=self._disconnect_radio).pack(side="left", padx=(8, 0))
         ttk.Label(radio_frame, textvariable=self.radio_ident_var).pack(anchor="w", pady=(7, 2))
         ttk.Label(radio_frame, textvariable=self.radio_var).pack(anchor="w", pady=(2, 3))
         ttk.Label(radio_frame, textvariable=self.worked_var).pack(anchor="w")
-        audio = ttk.LabelFrame(wrapper, text="USB Audio / CW受信モニタ（実験版・受信専用）", padding=9)
+        source = ttk.LabelFrame(wrapper, text="周波数・モードの情報源", padding=9)
+        source.pack(fill="x", pady=(10, 0))
+        source_line = ttk.Frame(source)
+        source_line.pack(fill="x")
+        ttk.Radiobutton(source_line, text="CI-V自動取得", variable=self.radio_state_source_var,
+                        value="CIV", command=self._on_radio_source_change).pack(side="left")
+        ttk.Radiobutton(source_line, text="手動固定（CI-V不要）", variable=self.radio_state_source_var,
+                        value="MANUAL", command=self._on_radio_source_change).pack(side="left", padx=(12, 0))
+        manual_line = ttk.Frame(source)
+        manual_line.pack(fill="x", pady=(6, 0))
+        ttk.Label(manual_line, text="周波数 MHz").pack(side="left")
+        self.manual_freq_entry = ttk.Entry(manual_line, textvariable=self.manual_frequency_var, width=13)
+        self.manual_freq_entry.pack(side="left", padx=(6, 12))
+        ttk.Label(manual_line, text="モード").pack(side="left")
+        self.manual_mode_combo = ttk.Combobox(manual_line, textvariable=self.manual_mode_var,
+                                               state="readonly", values=("CW", "CW-R"), width=7)
+        self.manual_mode_combo.pack(side="left", padx=(6, 12))
+        self.manual_confirm_button = ttk.Button(manual_line, text="手動周波数確定", command=self._confirm_manual_frequency)
+        self.manual_confirm_button.pack(side="left")
+        ttk.Label(source, text="手動固定は実機の周波数を検証しません。起動・変更のたびに再確定が必要です。",
+                  foreground="#505c6b").pack(anchor="w", pady=(5, 0))
+        audio = ttk.LabelFrame(wrapper, text="CW受信音声（USB Audio / ヘッドホン → LINE IN）", padding=9)
         audio.pack(fill="x", pady=(12, 0))
+        audio_source_line = ttk.Frame(audio)
+        audio_source_line.pack(fill="x", pady=(0, 5))
+        ttk.Radiobutton(audio_source_line, text="USB Audio", variable=self.audio_source_var,
+                        value="USB_AUDIO").pack(side="left")
+        ttk.Radiobutton(audio_source_line, text="アナログAF→PC入力", variable=self.audio_source_var,
+                        value="ANALOG_AF").pack(side="left", padx=(12, 0))
         audio_line = ttk.Frame(audio)
         audio_line.pack(fill="x")
         ttk.Label(audio_line, text="入力デバイス").pack(side="left")
@@ -170,16 +241,33 @@ class DesktopApp:
         ttk.Button(tone_line, text="WAV試験", command=self._open_rx_wav).pack(side="left", padx=(6, 0))
         ttk.Label(audio, textvariable=self.rx_var).pack(anchor="w", pady=(6, 0))
         ttk.Label(audio, textvariable=self.rx_text_var, wraplength=560).pack(anchor="w", pady=(4, 0))
+        keying = ttk.LabelFrame(wrapper, text="CWキーイング設定（現在は送信機能無効）", padding=9)
+        keying.pack(fill="x", pady=(10, 0))
+        keying_line = ttk.Frame(keying)
+        keying_line.pack(fill="x")
+        self.keying_civ_button = ttk.Radiobutton(keying_line, text="CI-V CW 17h", variable=self.keying_source_var,
+                                                 value="CIV")
+        self.keying_civ_button.pack(side="left")
+        ttk.Radiobutton(keying_line, text="USB KEY（外付け）", variable=self.keying_source_var,
+                        value="USB_KEY").pack(side="left", padx=(12, 0))
+        ttk.Label(keying_line, text="KEY側COM").pack(side="left", padx=(12, 5))
+        ttk.Entry(keying_line, textvariable=self.keying_port_var, width=9).pack(side="left")
+        ttk.Label(keying, text="出力回路/プロトコル未確定のためKEY操作は行いません。設定のみ保存します。",
+                  foreground="#8a4b00").pack(anchor="w", pady=(4, 0))
         buttons = ttk.Frame(wrapper)
         buttons.pack(fill="x", pady=(14, 8))
         ttk.Button(buttons, text="設定を保存", command=self._on_save).pack(side="left", padx=(0, 10))
         ttk.Button(buttons, text="交信ログを表示", command=self.open_log_window).pack(side="left")
         ttk.Label(wrapper, textvariable=self.notice_var, foreground="#8a4b00", wraplength=520).pack(anchor="w", pady=(12, 3))
-        ttk.Label(wrapper, text="本GUIは受信・候補提示・手動ログ登録まで。自動送信とDeepCW接続は未実装。", foreground="#505c6b").pack(anchor="w")
+        ttk.Label(wrapper, text="本GUIは受信・候補提示・手動ログ登録まで。USB KEY出力・自動送信は未実装。", foreground="#505c6b").pack(anchor="w")
+
+    def _on_mousewheel(self, event):
+        if not self._closing and event.delta:
+            self.form_canvas.yview_scroll(-int(event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
 
     def _update_transport_buttons(self):
         model = BY_NAME.get(self.radio_model_var.get())
-        supports_bt = bool(model and model.bluetooth_spp_civ)
+        supports_bt = bool(model and model.bluetooth_spp_civ and self.radio_state_source_var.get() == "CIV")
         if not supports_bt:
             self.civ_transport_var.set("USB")
         self.bt_button.configure(state="normal" if supports_bt else "disabled")
@@ -190,6 +278,64 @@ class DesktopApp:
         profile = BY_NAME.get(self.radio_model_var.get())
         self.radio_ident_var.set(f"{profile.name if profile else '不明'}：未確認（識別コードを取得してください）")
         self.notice_var.set("機種変更：設定を保存後、無線機確認でCI-V 19 00を実行してください。")
+
+    def _update_source_controls(self):
+        manual = self.radio_state_source_var.get() == "MANUAL"
+        self.radio_connect_button.configure(state="disabled" if manual else "normal")
+        self.manual_freq_entry.configure(state="normal" if manual else "disabled")
+        self.manual_mode_combo.configure(state="readonly" if manual else "disabled")
+        self.manual_confirm_button.configure(state="normal" if manual else "disabled")
+        self.keying_civ_button.configure(state="disabled" if manual else "normal")
+        if manual and not self._manual_confirmed:
+            self.radio_var.set("手動周波数未確定（実機のダイヤルは取得できません）")
+            self.radio_ident_var.set("CI-V未確認：手動設定（無線機確認は使いません）")
+
+    def _invalidate_manual_on_edit(self, *_args):
+        if self.radio_state_source_var.get() != "MANUAL":
+            return
+        if not self._manual_confirmed:
+            return
+        self._manual_confirmed = False
+        self.radio_state = None
+        self.selected_station = None
+        self.candidate_tracker.clear()
+        if self.rx_monitor is not None:
+            self.rx_monitor.invalidate()
+        self._refresh_candidates()
+        self.radio_var.set("手動周波数変更：再保存・再確定が必要です（送信禁止）")
+        self._update_worked_status()
+
+    def _on_radio_source_change(self):
+        self._disconnect_radio()
+        self._manual_confirmed = False
+        if self.radio_state_source_var.get() == "MANUAL":
+            self.keying_source_var.set("USB_KEY")
+        elif self.radio_model_var.get() == MANUAL_RADIO_MODEL:
+            self.radio_model_var.set("IC-7300")
+        self._update_transport_buttons()
+        self._update_source_controls()
+
+    def _confirm_manual_frequency(self):
+        try:
+            value = self._read_form()
+            if self.settings != value:
+                raise LogValidationError("設定を保存してから手動周波数を確定してください。")
+            if value.radio_state_source != "MANUAL":
+                raise LogValidationError("手動固定モードではありません。")
+            radio = manual_radio_state(value.manual_frequency_mhz, value.manual_cw_mode)
+            if radio.band != value.band:
+                raise LogValidationError("周波数とバンド設定が一致しません。")
+        except (LogValidationError, ValueError) as exc:
+            messagebox.showerror("手動周波数確定", str(exc), parent=self.root)
+            return
+        self._disconnect_radio()  # discard CI-V credentials and stale candidates
+        self.radio_state = radio
+        self._manual_confirmed = True
+        self.radio_ident_var.set("CI-V未確認：手動確定（実機周波数は未検証）")
+        warning = "CWコンテスト帯域内" if radio.in_cw_contest_segment and not radio.edge_warning else "周波数帯域・境界を要確認"
+        self.radio_var.set(f"手動固定 {radio.frequency_label} / {radio.mode} / {warning}（送信禁止）")
+        self._update_worked_status()
+        self._refresh_candidates()
 
     def _audio_device_id(self) -> int:
         value = self.audio_device_var.get().strip()
@@ -216,7 +362,7 @@ class DesktopApp:
             if selected == number:
                 self.audio_device_var.set(name)
                 break
-        self.rx_var.set(f"入力デバイス {len(devices)} 件（無線機のUSB Audioを選択）")
+        self.rx_var.set(f"録音入力 {len(devices)} 件（USB AudioまたはLINE INを選択）")
 
     def _start_rx(self):
         try:
@@ -233,14 +379,15 @@ class DesktopApp:
         self.rx_events = Queue()
         receiver.events = self.rx_events
         self.rx_monitor = receiver
-        self.rx_var.set("USB音声を受信中（8秒窓・4秒周期・送信なし）")
+        origin = "アナログAF" if self.settings.audio_source == "ANALOG_AF" else "USB Audio"
+        self.rx_var.set(f"{origin}受信中（8秒窓・4秒周期・送信なし）")
         receiver.start()
 
     def _stop_rx(self):
         if self.rx_monitor is not None:
             self.rx_monitor.stop()
             self.rx_monitor = None
-        self.rx_var.set("USB CW受信停止中（送信禁止）")
+        self.rx_var.set("PC CW受信停止中（送信禁止）")
 
     def _open_rx_wav(self):
         try:
@@ -271,7 +418,7 @@ class DesktopApp:
                 result = self.rx_events.get_nowait()
                 if result.error:
                     self.rx_var.set(result.error)
-                    if "停止" in result.error or "オーバーフロー" in result.error:
+                    if "停止" in result.error or "オーバーフロー" in result.error or "クリッピング" in result.error:
                         self.candidate_tracker.clear()
                 else:
                     self.rx_text_var.set(f"{result.origin}復号: {result.text or '--'}  "
@@ -281,7 +428,7 @@ class DesktopApp:
                 self._refresh_candidates()
         except Empty:
             pass
-        self.root.after(300, self._poll_rx_events)
+        self._schedule_poll(300, self._poll_rx_events)
 
     def _refresh_candidates(self):
         tree = self.candidate_tree
@@ -324,10 +471,19 @@ class DesktopApp:
                                self.end_var.get(), self.civ_var.get(),
                                self._audio_device_id(), int(self.audio_tone_var.get()),
                                self.radio_model_var.get(), self.civ_transport_var.get(),
-                               self.address_override_var.get()).checked()
+                               self.address_override_var.get(),
+                               self.audio_source_var.get(), self.radio_state_source_var.get(),
+                               self.manual_frequency_var.get(), self.manual_mode_var.get(),
+                               self.keying_source_var.get(), self.keying_port_var.get()).checked()
 
     def _on_save(self):
         try:
+            # Keep manual band derived from the exact entered frequency.
+            if self.radio_state_source_var.get() == "MANUAL":
+                manual = manual_radio_state(self.manual_frequency_var.get(), self.manual_mode_var.get())
+                if manual.band not in ALLOWED_BANDS[LABEL_TO_CONTEST.get(self.contest_var.get(), "ALL_JA")]:
+                    raise LogValidationError("選択したコンテストにない周波数帯です。")
+                self.band_var.set(manual.band)
             value = self.storage.save_settings(self._read_form())
         except (OSError, LogValidationError, TypeError, ValueError) as exc:
             messagebox.showerror("設定エラー", str(exc), parent=self.root)
@@ -342,15 +498,24 @@ class DesktopApp:
         self.radio_model_var.set(value.radio_model)
         self.civ_transport_var.set(value.civ_transport)
         self.address_override_var.set(value.civ_address_override)
+        self.audio_source_var.set(value.audio_source)
+        self.radio_state_source_var.set(value.radio_state_source)
+        self.manual_frequency_var.set(value.manual_frequency_mhz)
+        self.manual_mode_var.set(value.manual_cw_mode)
+        self.keying_source_var.set(value.keying_source)
+        self.keying_port_var.set(value.keying_port)
         self._update_transport_buttons()
+        self._update_source_controls()
         self.audio_tone_var.set(str(value.cw_tone_hz))
         self._update_worked_status()
         self.notice_var.set(f"設定保存済み: {value.station_callsign} / {value.sent_nr} ・送信禁止")
         if previous != value:
+            self._manual_confirmed = False
             self._stop_rx()
             self.candidate_tracker.clear()
             self._refresh_candidates()
             self._disconnect_radio()  # invalidate the old profile/port context
+            self._update_source_controls()
             self._log_stamp = None
             self._refresh_log(force=True)
 
@@ -359,6 +524,8 @@ class DesktopApp:
             settings = self._read_form()
             if self.settings != settings:
                 raise LogValidationError("設定を保存してからCI-Vへ接続してください。")
+            if settings.radio_state_source != "CIV":
+                raise LogValidationError("手動固定モードではCI-V確認を行いません。")
             if not settings.civ_port:
                 raise LogValidationError("COMポートを指定してください。")
         except LogValidationError as exc:
@@ -379,6 +546,7 @@ class DesktopApp:
             self.radio_monitor.stop()
             self.radio_monitor = None
         self.radio_state = None
+        self._manual_confirmed = False
         self.verified_radio_model = None
         self.radio_ident_var.set("無線機未確認（送信禁止）")
         self.selected_station = None
@@ -391,6 +559,15 @@ class DesktopApp:
 
     def _poll_radio_events(self):
         if self._closing:
+            return
+        if self.radio_state_source_var.get() == "MANUAL":
+            # Events from a previously stopped CI-V worker can arrive late.
+            while not self.radio_events.empty():
+                try:
+                    self.radio_events.get_nowait()
+                except Empty:
+                    break
+            self._schedule_poll(200, self._poll_radio_events)
             return
         try:
             while True:
@@ -430,7 +607,7 @@ class DesktopApp:
                 self._update_worked_status()
         except Empty:
             pass
-        self.root.after(200, self._poll_radio_events)
+        self._schedule_poll(200, self._poll_radio_events)
 
     def _update_worked_status(self):
         if self.settings is None:
@@ -441,9 +618,10 @@ class DesktopApp:
             return
         state = self.radio_state
         if state is None or state.band is None:
-            self.worked_var.set("CI-V情報なし：バンド別自動判定停止")
+            self.worked_var.set("周波数情報なし：バンド別自動判定停止")
             return
-        if not state.eligible_for(self.settings.contest_id):
+        if not state.eligible_for(self.settings.contest_id,
+                                  include_vhf_uhf=self.settings.radio_state_source == "MANUAL"):
             self.worked_var.set("CWコンテスト帯域外・モード不一致：自動判定停止")
             return
         try:
@@ -568,7 +746,7 @@ class DesktopApp:
             return
         self._refresh_log()
         self._update_worked_status()
-        self.root.after(1000, self._poll_log)
+        self._schedule_poll(1000, self._poll_log)
 
     def _add_qso(self):
         if self.settings is None:
@@ -576,8 +754,11 @@ class DesktopApp:
             return
         try:
             live = self.radio_state
-            if live is not None and not live.eligible_for(self.settings.contest_id):
-                raise LogValidationError("CI-V周波数またはモードがCWコンテスト条件外です。登録を中止しました。")
+            if self.settings.radio_state_source == "MANUAL" and not self._manual_confirmed:
+                raise LogValidationError("手動周波数を保存・確定してからQSO登録してください。")
+            if live is not None and not live.eligible_for(self.settings.contest_id,
+                   include_vhf_uhf=self.settings.radio_state_source == "MANUAL"):
+                raise LogValidationError("周波数またはモードがCWコンテスト条件外です。登録を中止しました。")
             actual_band = live.band if live is not None else self.settings.band
             qso = QSO(
                 time_jst=datetime.now(JST), band=actual_band,
@@ -615,7 +796,15 @@ class DesktopApp:
             messagebox.showerror("保存場所", str(exc), parent=self.log_window)
 
     def _on_close(self):
+        if self._closing:
+            return
         self._closing = True
+        for handle in list(self._pending_afters):
+            try:
+                self.root.after_cancel(handle)
+            except tk.TclError:
+                pass
+        self._pending_afters.clear()
         self._disconnect_radio()
         self._stop_rx()
         self._close_log_window()

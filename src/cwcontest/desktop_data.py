@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,9 @@ from typing import Optional
 
 from .contest_store import ContestLedger, StoredQSO
 from .icom_models import BY_NAME, validate_transport, parse_address_override
+from .contest_radio import classify_radio, RadioState
+
+MANUAL_RADIO_MODEL = "ICOM（手動・未特定）"
 
 from .core import (
     ALLOWED_BANDS, CALL_RE, CSV_FIELDS, JST, LogValidationError, QSO,
@@ -38,6 +42,12 @@ class DesktopSettings:
     radio_model: str = "IC-7300"
     civ_transport: str = "USB"
     civ_address_override: str = ""
+    audio_source: str = "USB_AUDIO"          # audio capture driver is shared
+    radio_state_source: str = "CIV"          # CIV or MANUAL
+    manual_frequency_mhz: str = ""           # never trusted without live confirmation
+    manual_cw_mode: str = "CW"
+    keying_source: str = "CIV"               # selection only: TX is disabled
+    keying_port: str = ""                    # external USB keyer port (not yet driven)
 
     def checked(self) -> "DesktopSettings":
         call = self.station_callsign.strip().upper()
@@ -65,26 +75,72 @@ class DesktopSettings:
         port = self.civ_port.strip().upper()
         if port and not re.fullmatch(r"COM[1-9][0-9]*", port):
             raise LogValidationError("CI-Vポート名は COM4 のように入力してください。")
-        if self.radio_model not in BY_NAME:
-            raise LogValidationError("未対応のICOM機種です。")
-        try:
-            validate_transport(BY_NAME[self.radio_model], self.civ_transport)
-            parse_address_override(self.civ_address_override, BY_NAME[self.radio_model])
-        except ValueError as exc:
-            raise LogValidationError(str(exc)) from exc
+        if self.radio_state_source == "CIV":
+            if self.radio_model not in BY_NAME:
+                raise LogValidationError("CI-V識別対象のICOM機種を選択してください。")
+            try:
+                validate_transport(BY_NAME[self.radio_model], self.civ_transport)
+                parse_address_override(self.civ_address_override, BY_NAME[self.radio_model])
+            except ValueError as exc:
+                raise LogValidationError(str(exc)) from exc
+        elif self.radio_model not in BY_NAME and self.radio_model != MANUAL_RADIO_MODEL:
+            raise LogValidationError("手動モードのICOM機種指定が不正です。")
+        if self.audio_source not in {"USB_AUDIO", "ANALOG_AF"}:
+            raise LogValidationError("音声入力方式が不正です。")
+        if self.radio_state_source not in {"CIV", "MANUAL"}:
+            raise LogValidationError("周波数情報源が不正です。")
+        if self.manual_cw_mode not in {"CW", "CW-R"}:
+            raise LogValidationError("手動運用モードはCW/CW-Rのみ指定できます。")
+        if self.keying_source not in {"CIV", "USB_KEY"}:
+            raise LogValidationError("CWキーイング方式が不正です。")
+        key_port = self.keying_port.strip().upper()
+        if key_port and not re.fullmatch(r"COM[1-9][0-9]*", key_port):
+            raise LogValidationError("USB KEYポート名はCOM5などで入力してください。")
+        if self.radio_state_source == "MANUAL" and self.keying_source != "USB_KEY":
+            raise LogValidationError("CI-Vを使わない手動固定運用では外部USB KEYを選択してください。")
+        if self.radio_state_source == "CIV" and self.keying_source == "USB_KEY" and key_port and key_port == port:
+            raise LogValidationError("CI-VとUSB KEYに同じCOMポートを指定できません。")
+        frequency = self.manual_frequency_mhz.strip()
+        if self.radio_state_source == "MANUAL":
+            radio = manual_radio_state(frequency, self.manual_cw_mode)
+            if radio.band != band:
+                raise LogValidationError(f"手動周波数は{radio.band}MHz帯です。バンド設定を一致させてください。")
         if not isinstance(self.audio_device, int) or not -1 <= self.audio_device <= 999:
             raise LogValidationError("USB Audioデバイス番号が不正です。")
         if not isinstance(self.cw_tone_hz, int) or not 400 <= self.cw_tone_hz <= 1100:
             raise LogValidationError("CWトーンは400～1100Hzで指定してください。")
         return DesktopSettings(call, contest, nr, band, start, end, port,
                                self.audio_device, self.cw_tone_hz, self.radio_model,
-                               self.civ_transport, self.civ_address_override.strip().upper())
+                               self.civ_transport, self.civ_address_override.strip().upper(),
+                               self.audio_source, self.radio_state_source,
+                               frequency, self.manual_cw_mode, self.keying_source, key_port)
 
     @property
     def contest_window(self) -> tuple[datetime, datetime] | None:
         if not self.contest_start_jst or not self.contest_end_jst:
             return None
         return parse_contest_time(self.contest_start_jst), parse_contest_time(self.contest_end_jst)
+
+
+def manual_radio_state(frequency_mhz: str, mode: str) -> RadioState:
+    """Construct a *user-asserted* radio state; does not verify RF hardware.
+
+    Exact decimal conversion prevents rounding a logged frequency into a different
+    band or segment. The GUI must additionally require per-session confirmation.
+    """
+    value = str(frequency_mhz).strip()
+    if not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,6})?", value):
+        raise LogValidationError("手動周波数はMHzで指定してください。例: 7.025000")
+    try:
+        freq_hz = int(Decimal(value) * Decimal("1000000"))
+    except (InvalidOperation, ValueError) as exc:
+        raise LogValidationError("手動周波数を解釈できません。") from exc
+    if mode not in {"CW", "CW-R"}:
+        raise LogValidationError("手動運用モードはCW/CW-Rのみです。")
+    state = classify_radio(freq_hz, mode)
+    if state.band is None:
+        raise LogValidationError("手動周波数は対応アマチュアバンド外です。")
+    return state
 
 
 def parse_contest_time(value: str) -> datetime:
@@ -124,7 +180,9 @@ class DesktopStorage:
             raise LogValidationError(f"設定ファイルが読み込めません: {exc}") from exc
         mandatory = {"station_callsign", "contest_id", "sent_nr", "band"}
         accepted = mandatory | {"contest_start_jst", "contest_end_jst", "civ_port", "audio_device", "cw_tone_hz",
-                                "radio_model", "civ_transport", "civ_address_override"}
+                                "radio_model", "civ_transport", "civ_address_override", "audio_source",
+                                "radio_state_source", "manual_frequency_mhz", "manual_cw_mode",
+                                "keying_source", "keying_port"}
         if not isinstance(raw, dict) or not mandatory.issubset(raw) or not set(raw).issubset(accepted):
             raise LogValidationError("設定ファイルの項目が不正です。")
         return DesktopSettings(**raw).checked()

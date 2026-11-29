@@ -1,4 +1,4 @@
-"""Windows USB Audio recording through sounddevice 0.5.6 (optional).
+"""Windows PCM recording (USB Audio or analog LINE IN) via sounddevice 0.5.6 (optional).
 
 Records only; live self-running on-air QSO control is NOT enabled.
 """
