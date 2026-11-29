@@ -131,8 +131,22 @@ class DesktopApp:
             pass
 
     def _create_settings_ui(self):
-        wrapper = ttk.Frame(self.root, padding=16)
-        wrapper.pack(fill="both", expand=True)
+        viewport = ttk.Frame(self.root)
+        viewport.pack(fill="both", expand=True)
+        self.form_canvas = tk.Canvas(viewport, borderwidth=0, highlightthickness=0)
+        self.form_scrollbar = ttk.Scrollbar(viewport, orient="vertical", command=self.form_canvas.yview)
+        self.form_canvas.configure(yscrollcommand=self.form_scrollbar.set)
+        self.form_scrollbar.pack(side="right", fill="y")
+        self.form_canvas.pack(side="left", fill="both", expand=True)
+        wrapper = ttk.Frame(self.form_canvas, padding=16)
+        canvas_window = self.form_canvas.create_window((0, 0), window=wrapper, anchor="nw")
+        wrapper.bind("<Configure>", lambda _e: self.form_canvas.configure(
+            scrollregion=self.form_canvas.bbox("all")))
+        self.form_canvas.bind("<Configure>", lambda e: self.form_canvas.itemconfigure(
+            canvas_window, width=e.width))
+        self.root.bind("<MouseWheel>", self._on_mousewheel)
+        self.root.bind("<Button-4>", lambda _e: self.form_canvas.yview_scroll(-1, "units"))
+        self.root.bind("<Button-5>", lambda _e: self.form_canvas.yview_scroll(1, "units"))
         ttk.Label(wrapper, text="ICOM / CWコンテスト", font=("Yu Gothic UI" if os.name == "nt" else "TkDefaultFont", 15, "bold")).pack(anchor="w")
         ttk.Label(wrapper, text="自局設定（設定値は次回起動時も保持）").pack(anchor="w", pady=(3, 10))
         form = ttk.LabelFrame(wrapper, text="送信局・コンテスト情報", padding=12)
@@ -246,6 +260,10 @@ class DesktopApp:
         ttk.Button(buttons, text="交信ログを表示", command=self.open_log_window).pack(side="left")
         ttk.Label(wrapper, textvariable=self.notice_var, foreground="#8a4b00", wraplength=520).pack(anchor="w", pady=(12, 3))
         ttk.Label(wrapper, text="本GUIは受信・候補提示・手動ログ登録まで。USB KEY出力・自動送信は未実装。", foreground="#505c6b").pack(anchor="w")
+
+    def _on_mousewheel(self, event):
+        if not self._closing and event.delta:
+            self.form_canvas.yview_scroll(-int(event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
 
     def _update_transport_buttons(self):
         model = BY_NAME.get(self.radio_model_var.get())
