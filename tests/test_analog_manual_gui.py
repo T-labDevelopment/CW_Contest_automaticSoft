@@ -59,6 +59,15 @@ class ManualGuiTests(unittest.TestCase):
         app._confirm_manual_frequency()
         self.assertEqual(app.radio_state.band, "7")
 
+    def test_settings_scrollbar_reaches_keying_and_save(self):
+        self.root.geometry("690x720")
+        self.root.update_idletasks()
+        self.root.update()
+        self.app.form_canvas.yview_moveto(1.0)
+        self.root.update()
+        self.assertGreater(self.app.form_canvas.yview()[0], 0.0)
+        self.assertTrue(self.app.keying_source_var.get())
+
     def test_stale_civ_result_is_discarded_in_manual_mode(self):
         self._configure()
         self.app._confirm_manual_frequency()
