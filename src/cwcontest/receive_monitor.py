@@ -1,4 +1,4 @@
-"""Receive-only IC-7300 USB Audio CW monitor and conservative caller hints.
+"""Receive-only PC audio (USB Audio or analog LINE IN) CW monitor and caller hints.
 
 This decoder is a *single-tone experiment*. Never treat its output or candidate
 ranking as a verified on-air exchange or permission to transmit.
@@ -22,7 +22,7 @@ class ReceiveUpdate:
     text: str = ""
     wpm: float | None = None
     error: str = ""
-    origin: str = "USB"
+    origin: str = "PC入力"
 
 
 # These are hints, not certainty estimates. Avoid numbers-only, CQ and TEST.
@@ -67,6 +67,11 @@ def decode_file(path: str | Path, tone_hz: int) -> ReceiveUpdate:
     return ReceiveUpdate(result.text, result.estimated_wpm, origin="WAV")
 
 
+def input_is_clipping(samples: array) -> bool:
+    """Conservative warning when over 1% of a block is near ADC full-scale."""
+    return bool(samples) and sum(abs(x) >= 32760 for x in samples) >= max(1, len(samples) // 100)
+
+
 class AudioDecodeMonitor:
     """A background 8 s sliding audio window; 4 s hop, receive-only."""
     SAMPLE_RATE = 16000
@@ -75,7 +80,7 @@ class AudioDecodeMonitor:
 
     def __init__(self, device: int, tone_hz: int, events: Queue[ReceiveUpdate]):
         if device < 0:
-            raise ValueError("USB音声入力デバイスを選択してください")
+            raise ValueError("PC音声入力デバイスを選択してください")
         if not 400 <= tone_hz <= 1100:
             raise ValueError("CWトーン周波数は400～1100Hzで指定してください")
         self.device = device
@@ -89,7 +94,7 @@ class AudioDecodeMonitor:
         if self.thread and self.thread.is_alive():
             return
         self.stop_event.clear()
-        self.thread = Thread(target=self._worker, daemon=True, name="CW-USB-RX")
+        self.thread = Thread(target=self._worker, daemon=True, name="CW-PC-AUDIO-RX")
         self.thread.start()
 
     def stop(self):
@@ -111,7 +116,7 @@ class AudioDecodeMonitor:
                 while not self.stop_event.is_set():
                     data, overflow = stream.read(2048)
                     if overflow:
-                        self.events.put(ReceiveUpdate(error="USB音声入力オーバーフロー：候補を破棄"))
+                        self.events.put(ReceiveUpdate(error="音声入力オーバーフロー：候補を破棄"))
                         buf = array("h")
                         continue
                     if self.invalidate_event.is_set():
@@ -121,6 +126,10 @@ class AudioDecodeMonitor:
                     chunk.frombytes(data)
                     if sys.byteorder != "little":
                         chunk.byteswap()
+                    if input_is_clipping(chunk):
+                        self.events.put(ReceiveUpdate(error="音声入力クリッピング：入力レベルを下げてください（候補破棄）"))
+                        buf = array("h")
+                        continue
                     buf.extend(chunk)
                     if len(buf) < window:
                         continue
@@ -129,6 +138,6 @@ class AudioDecodeMonitor:
                     decoded = decode_samples(samples, self.SAMPLE_RATE, self.tone_hz)
                     self.events.put(ReceiveUpdate(decoded.text, decoded.estimated_wpm))
         except Exception as exc:
-            self.events.put(ReceiveUpdate(error=f"USB音声受信停止: {exc}"))
+            self.events.put(ReceiveUpdate(error=f"PC音声受信停止: {exc}"))
         finally:
-            self.events.put(ReceiveUpdate(error="USB音声監視を終了しました"))
+            self.events.put(ReceiveUpdate(error="PC音声監視を終了しました"))
