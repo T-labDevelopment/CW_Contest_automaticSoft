@@ -48,6 +48,7 @@ class DesktopSettings:
     manual_cw_mode: str = "CW"
     keying_source: str = "CIV"               # selection only: TX is disabled
     keying_port: str = ""                    # external USB keyer port (not yet driven)
+    external_logger: str = "NONE"             # NONE / CTESTWIN / ZLOG
 
     def checked(self) -> "DesktopSettings":
         call = self.station_callsign.strip().upper()
@@ -93,6 +94,10 @@ class DesktopSettings:
             raise LogValidationError("手動運用モードはCW/CW-Rのみ指定できます。")
         if self.keying_source not in {"CIV", "USB_KEY"}:
             raise LogValidationError("CWキーイング方式が不正です。")
+        from .external_logging import LOGGER_OPTIONS
+        logger = self.external_logger.strip().upper()
+        if logger not in LOGGER_OPTIONS:
+            raise LogValidationError("外部ロギングソフトは未使用/CTESTWIN/zLogから選択してください。")
         key_port = self.keying_port.strip().upper()
         if key_port and not re.fullmatch(r"COM[1-9][0-9]*", key_port):
             raise LogValidationError("USB KEYポート名はCOM5などで入力してください。")
@@ -113,7 +118,7 @@ class DesktopSettings:
                                self.audio_device, self.cw_tone_hz, self.radio_model,
                                self.civ_transport, self.civ_address_override.strip().upper(),
                                self.audio_source, self.radio_state_source,
-                               frequency, self.manual_cw_mode, self.keying_source, key_port)
+                               frequency, self.manual_cw_mode, self.keying_source, key_port, logger)
 
     @property
     def contest_window(self) -> tuple[datetime, datetime] | None:
@@ -160,6 +165,13 @@ def default_data_directory() -> Path:
     return Path.home() / ".jarl_cw_autocontest"
 
 
+class ExternalExportAfterCommit(RuntimeError):
+    """QSO is durable locally, but external import snapshot failed."""
+    def __init__(self, internal_path: Path, reason: str):
+        self.internal_path = Path(internal_path)
+        super().__init__(f"QSOは内部保存済みですが、外部ログ出力に失敗: {reason}")
+
+
 class DesktopStorage:
     _write_lock = threading.Lock()
 
@@ -182,7 +194,7 @@ class DesktopStorage:
         accepted = mandatory | {"contest_start_jst", "contest_end_jst", "civ_port", "audio_device", "cw_tone_hz",
                                 "radio_model", "civ_transport", "civ_address_override", "audio_source",
                                 "radio_state_source", "manual_frequency_mhz", "manual_cw_mode",
-                                "keying_source", "keying_port"}
+                                "keying_source", "keying_port", "external_logger"}
         if not isinstance(raw, dict) or not mandatory.issubset(raw) or not set(raw).issubset(accepted):
             raise LogValidationError("設定ファイルの項目が不正です。")
         return DesktopSettings(**raw).checked()
@@ -236,6 +248,43 @@ class DesktopStorage:
             self.ledger.append(value.station_callsign, value.contest_id, path, qso,
                                frequency_hz=frequency_hz)
         return path
+
+    def record_and_export(self, settings: DesktopSettings, qso: QSO,
+                          *, frequency_hz: int | None = None) -> tuple[Path, Path | None]:
+        """Record locally before exporting. Caller must surface export failures.
+
+        An export failure does not roll back a completed QSO: a retry is export
+        only; repeating record_and_export would create a duplicate QSO.
+        """
+        path = self.append_qso(settings, qso, frequency_hz=frequency_hz)
+        try:
+            external = self.export_external(settings)
+        except (OSError, LogValidationError) as exc:
+            raise ExternalExportAfterCommit(path, str(exc)) from exc
+        return path, external
+
+    def external_export_path(self, settings: DesktopSettings) -> Path | None:
+        value = settings.checked()
+        if value.external_logger == "NONE":
+            return None
+        from .external_logging import export_suffix
+        return self.base_dir / "external_logs" / (self.log_path(value).stem + "_" +
+                                                 value.external_logger + export_suffix(value.external_logger))
+
+    def export_external(self, settings: DesktopSettings) -> Path | None:
+        """Export confirmed QSO snapshot; does NOT insert into logger automatically.
+
+        Run again after an interruption or prior failed export.  Never mark
+        source SQLite records as uploaded because target import has no ACK.
+        """
+        value = settings.checked()
+        target = self.external_export_path(value)
+        if target is None:
+            return None
+        from .external_logging import export_text, atomic_export
+        records = self.list_records(value)
+        return atomic_export(target, export_text(records, value.station_callsign,
+                                                value.external_logger))
 
     @property
     def ledger(self) -> ContestLedger:
