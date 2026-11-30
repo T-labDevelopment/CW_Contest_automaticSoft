@@ -1,4 +1,4 @@
-# JARL CW AutoContest Rev.A / v0.11.0 (USB直結・RUN / S&P模擬QSO)
+# JARL CW AutoContest Rev.A / v0.12.0 (USB直結・RUN / S&P模擬QSO)
 
 **IC-7300（初代）を第一基準機として維持し、ICOM USB/BT(SPP) CI-V対応機種の読取を追加したWindows CWコンテスト交信試作**。
 
@@ -7,6 +7,8 @@
 - USB Audio入力をPCM WAVに録音する機能（実機未検証）。単一局のCW音をWAVから復号する実験的デコーダー。
 - オペレーター承認付きのQSO状態機械（送受信のソフトウェア結線なし、手順のユニットテストのみ）。
 - 既存のALL JA/全市全郡ログ集計、JARL R2.1ドラフト、Excel確認用CSV。**既存コアは維持**。
+
+**v0.12.0追加：** USB受信音声を外部PythonのDeepCW標準ONNXモデルで常時解析し、逐次確定文字列をS&P模擬交信状態へ渡す試験実装。DeepCWモデル/ランタイムはユーザーが外部Python環境に準備（EXEに非同梱）。GUIでPython/公式サンプル/ONNX/JSONを指定し、CQ局認識、自局コール指名、受信ナンバー、TUを画面表示。送信操作は模擬テキストだけであり、**実機RF送信・実QSOログ確定・実機DeepCW認識精度は未実装/未検証**。詳細は [`docs/DEEPCW_SP_LIVE_PILOT_v0.12.0.md`](docs/DEEPCW_SP_LIVE_PILOT_v0.12.0.md)。
 
 **v0.11.0追加：** GUIでコンテスト運用を「RUN（自局CQ）」または「S&P（他局CQへ応答）」から選択・保存できる。S&P模擬QSOでは、他局CQの特定、交信済み除外、自局コールの呼出予定、**相手から自局コールの指定応答を受信するまで交信を進めない制御**、受信NR、自局NR、TUまでを別状態で検証する。無応答・他局指定・未確定NR・TUなしではQSO未成立でログにも記録しない。**実RF送信・DeepCWライブ統合・自動QSOは引き続き未実装。** 詳細は [S&P仕様](docs/SEARCH_AND_POUNCE_PILOT_v0.11.0.md)。
 

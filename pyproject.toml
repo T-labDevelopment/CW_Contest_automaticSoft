@@ -4,14 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarl-cw-autocontest"
-version = "0.11.0"
-description = "ICOM USB-direct CW contest pilot, offline QSO simulator, optional DeepCW WAV interface and fail-closed controls"
+version = "0.12.0"
+description = "ICOM USB-direct CW contest pilot, offline QSO simulator, optional DeepCW stream receiver and fail-closed controls"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
 radio = ["pyserial==3.5"]
 audio = ["sounddevice==0.5.6"]
+# Installed only in the separately selected DeepCW Python environment.
+deepcw = ["numpy==2.5.5", "onnxruntime==1.32.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

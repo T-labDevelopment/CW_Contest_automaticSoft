@@ -12,6 +12,7 @@ import re
 import sys
 from queue import Queue
 from threading import Event, Thread
+from typing import Callable
 
 from .audio_cw import decode_samples, decode_wav
 from .core import CALL_RE
@@ -78,7 +79,8 @@ class AudioDecodeMonitor:
     WINDOW_SECONDS = 8
     HOP_SECONDS = 4
 
-    def __init__(self, device: int, tone_hz: int, events: Queue[ReceiveUpdate]):
+    def __init__(self, device: int, tone_hz: int, events: Queue[ReceiveUpdate],
+                 *, audio_sink: Callable[[bytes], None] | None = None):
         if device < 0:
             raise ValueError("PC音声入力デバイスを選択してください")
         if not 400 <= tone_hz <= 1100:
@@ -86,6 +88,7 @@ class AudioDecodeMonitor:
         self.device = device
         self.tone_hz = tone_hz
         self.events = events
+        self.audio_sink = audio_sink
         self.stop_event = Event()
         self.invalidate_event = Event()
         self.thread: Thread | None = None
@@ -130,6 +133,13 @@ class AudioDecodeMonitor:
                         self.events.put(ReceiveUpdate(error="音声入力クリッピング：入力レベルを下げてください（候補破棄）"))
                         buf = array("h")
                         continue
+                    # Non-blocking sink: DeepCW may lag but must never stall audio I/O.
+                    if self.audio_sink is not None:
+                        try:
+                            self.audio_sink(bytes(data))
+                        except Exception as exc:
+                            self.events.put(ReceiveUpdate(error=f"DeepCW音声転送失敗: {exc}"))
+                            self.audio_sink = None
                     buf.extend(chunk)
                     if len(buf) < window:
                         continue
