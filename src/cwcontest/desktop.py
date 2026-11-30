@@ -18,7 +18,7 @@ from .icom_models import MODELS, BY_NAME
 from .receive_monitor import AudioDecodeMonitor, CandidateTracker, ReceiveUpdate, decode_file
 from .candidate_selection import evaluate_candidates
 from .usb_pilot import usb_pilot_settings, usb_pilot_models, is_usb_pilot_settings
-from .pilot_engine import simulate_qso, PilotRejected
+from .pilot_engine import simulate_qso, simulate_sp_qso, PilotRejected
 
 CONTEST_LABELS = {"ALL_JA": "ALL JA", "ACAG": "全市全郡"}
 LABEL_TO_CONTEST = {v: k for k, v in CONTEST_LABELS.items()}
@@ -66,6 +66,7 @@ class DesktopApp:
         self.external_log_var = tk.StringVar(value="外部ロギング: 未設定（内部SQLiteへ記録）")
         self.radio_ident_var = tk.StringVar(value="無線機未確認（送信禁止）")
         self.usb_pilot_var = tk.StringVar(value="USB直結パイロット：IC-7300を基準（送信無効）")
+        self.operation_mode_var = tk.StringVar(value="RUN")
         self.verified_radio_model: str | None = None
         self.start_var = tk.StringVar()
         self.end_var = tk.StringVar()
@@ -100,6 +101,7 @@ class DesktopApp:
                 self.keying_source_var.set(loaded.keying_source)
                 self.keying_port_var.set(loaded.keying_port)
                 self.external_logger_var.set(loaded.external_logger)
+                self.operation_mode_var.set(loaded.operation_mode)
                 self.audio_tone_var.set(str(loaded.cw_tone_hz))
                 self.audio_device_var.set(str(loaded.audio_device) if loaded.audio_device >= 0 else "")
         except LogValidationError as exc:
@@ -160,6 +162,13 @@ class DesktopApp:
         pilot = ttk.LabelFrame(wrapper, text="USB直結パイロット（ハードウェア開発は保留）", padding=9)
         pilot.pack(fill="x", pady=(0, 10))
         ttk.Button(pilot, text="USB直結設定を適用", command=self._apply_usb_pilot).pack(anchor="w")
+        operating = ttk.Frame(pilot)
+        operating.pack(fill="x", pady=(7, 0))
+        ttk.Label(operating, text="コンテスト運用").pack(side="left", padx=(0, 8))
+        ttk.Radiobutton(operating, text="RUN（自局がCQを出す）", variable=self.operation_mode_var,
+                        value="RUN").pack(side="left")
+        ttk.Radiobutton(operating, text="S&P（相手局のCQへ応答）", variable=self.operation_mode_var,
+                        value="S_AND_P").pack(side="left", padx=(14, 0))
         ttk.Button(pilot, text="模擬QSOを試す（無線機へ送信しない）",
                    command=self._open_pilot_simulation).pack(anchor="w", pady=(6, 0))
         ttk.Label(pilot, textvariable=self.usb_pilot_var, wraplength=560).pack(anchor="w", pady=(5, 0))
@@ -336,7 +345,8 @@ class DesktopApp:
     def _open_pilot_simulation(self):
         """Launch a strictly offline CQ/one-station QSO rehearsal window."""
         dialog = tk.Toplevel(self.root)
-        dialog.title("USB直結パイロット / 模擬QSO（実送信なし）")
+        mode = self.operation_mode_var.get()
+        dialog.title(f"USB直結パイロット / {'S&P（CQ応答）' if mode == 'S_AND_P' else 'RUN（CQ送信）'}模擬QSO")
         dialog.geometry("700x470")
         dialog.minsize(540, 370)
         frame = ttk.Frame(dialog, padding=12)
@@ -345,14 +355,25 @@ class DesktopApp:
                   foreground="#9b3b3b", wraplength=640).pack(anchor="w")
         call_line = ttk.Frame(frame)
         call_line.pack(fill="x", pady=(12, 5))
-        ttk.Label(call_line, text="受信した呼出（複数局可）").pack(side="left")
-        call_var = tk.StringVar(value="JA2BBB JR1XYZ")
+        ttk.Label(call_line, text="他局のCQ" if mode == "S_AND_P" else "受信した呼出（複数局可）").pack(side="left")
+        call_var = tk.StringVar(value="CQ TEST DE JA2BBB JA2BBB K" if mode == "S_AND_P" else "JA2BBB JR1XYZ")
         ttk.Entry(call_line, textvariable=call_var).pack(side="left", fill="x", expand=True, padx=8)
         nr_line = ttk.Frame(frame)
         nr_line.pack(fill="x", pady=5)
-        ttk.Label(nr_line, text="選択局からの受信NR").pack(side="left")
+        ttk.Label(nr_line, text="CQ局からの受信NR" if mode == "S_AND_P" else "選択局からの受信NR").pack(side="left")
         nr_var = tk.StringVar(value="5NN 10M")
         ttk.Entry(nr_line, textvariable=nr_var).pack(side="left", fill="x", expand=True, padx=8)
+        pickup_var = tk.StringVar(value="JA1AAA 5NN 10M")
+        complete_var = tk.StringVar(value="TU")
+        if mode == "S_AND_P":
+            pickup_line = ttk.Frame(frame)
+            pickup_line.pack(fill="x", pady=5)
+            ttk.Label(pickup_line, text="CQ局の呼び返し（自局コール必須）").pack(side="left")
+            ttk.Entry(pickup_line, textvariable=pickup_var).pack(side="left", fill="x", expand=True, padx=8)
+            done_line = ttk.Frame(frame)
+            done_line.pack(fill="x", pady=5)
+            ttk.Label(done_line, text="相手局の完了承認").pack(side="left")
+            ttk.Entry(done_line, textvariable=complete_var).pack(side="left", fill="x", expand=True, padx=8)
         output = tk.Text(frame, wrap="word", height=13, state="disabled")
         output.pack(fill="both", expand=True, pady=(12, 0))
 
@@ -362,15 +383,26 @@ class DesktopApp:
             try:
                 if self.settings is None:
                     raise PilotRejected("自局情報・コンテスト開催期間を設定保存してください")
-                # Always use a simulated frequency; never suggest that this
-                # confirms the connected radio is tuned to a given frequency.
-                result = simulate_qso(self.settings, self.storage,
-                                      decoded_calls=call_var.get(), decoded_exchange=nr_var.get())
-                output.insert("end", f"【完全オフライン模擬試験】\n"
+                if mode != self.settings.operation_mode:
+                    raise PilotRejected("選択した運用方式を設定保存してから模擬実行してください")
+                # Simulated frequency only; this never proves real radio tuning.
+                if mode == "S_AND_P":
+                    result = simulate_sp_qso(self.settings, self.storage,
+                        decoded_cq=call_var.get(), decoded_pickup=pickup_var.get(),
+                        decoded_exchange=nr_var.get(), decoded_completion=complete_var.get())
+                else:
+                    result = simulate_qso(self.settings, self.storage,
+                        decoded_calls=call_var.get(), decoded_exchange=nr_var.get())
+                output.insert("end", f"【完全オフライン模擬試験 / {'S&P' if mode == 'S_AND_P' else 'RUN'}】\n"
                               f"選択局: {result.selected_callsign}\n"
                               f"仮想時刻: {result.simulated_time_jst:%Y-%m-%d %H:%M JST}\n\n")
                 for item in result.trace:
                     output.insert("end", f"{item.direction}: {item.message}\n")
+                if mode == "S_AND_P":
+                    if result.preview_qso is None:
+                        output.insert("end", f"\n模擬交信は未成立（{result.status}）。待受・再呼出しが必要です。\n")
+                    else:
+                        output.insert("end", "\n自局の呼出が採用され、模擬交信が成立しました。\n")
                 output.insert("end", "\nQSOデータは画面表示のみ。実交信ログへの登録なし。\n")
             except (PilotRejected, ValueError, OSError) as exc:
                 output.insert("end", f"模擬試験を実行できません: {exc}\n")
@@ -592,7 +624,8 @@ class DesktopApp:
                                self.audio_source_var.get(), self.radio_state_source_var.get(),
                                self.manual_frequency_var.get(), self.manual_mode_var.get(),
                                self.keying_source_var.get(), self.keying_port_var.get(),
-                               self.external_logger_var.get()).checked()
+                               self.external_logger_var.get(),
+                               self.operation_mode_var.get()).checked()
 
     def _show_export_status(self, *, success: str | None = None, error: str | None = None):
         if error:
@@ -657,6 +690,7 @@ class DesktopApp:
         self.keying_source_var.set(value.keying_source)
         self.keying_port_var.set(value.keying_port)
         self.external_logger_var.set(value.external_logger)
+        self.operation_mode_var.set(value.operation_mode)
         # Changing the target logger must export already-confirmed historical QSOs.
         if value.external_logger != "NONE":
             try:
