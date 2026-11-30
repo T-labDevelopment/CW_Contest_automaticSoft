@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .core import ALLOWED_BANDS, JST, LogValidationError, QSO
-from .desktop_data import DesktopSettings, DesktopStorage, summarize_live_log, manual_radio_state, MANUAL_RADIO_MODEL
+from .desktop_data import DesktopSettings, DesktopStorage, summarize_live_log, manual_radio_state, MANUAL_RADIO_MODEL, ExternalExportAfterCommit
 from .contest_radio import RadioState
 from .radio_monitor import RadioMonitor, RadioUpdate
 from .icom_models import MODELS, BY_NAME
@@ -60,6 +60,8 @@ class DesktopApp:
         self.audio_source_var = tk.StringVar(value="USB_AUDIO")
         self.keying_source_var = tk.StringVar(value="CIV")
         self.keying_port_var = tk.StringVar()
+        self.external_logger_var = tk.StringVar(value="NONE")
+        self.external_log_var = tk.StringVar(value="外部ロギング: 未設定（内部SQLiteへ記録）")
         self.radio_ident_var = tk.StringVar(value="無線機未確認（送信禁止）")
         self.verified_radio_model: str | None = None
         self.start_var = tk.StringVar()
@@ -94,11 +96,13 @@ class DesktopApp:
                 self.audio_source_var.set(loaded.audio_source)
                 self.keying_source_var.set(loaded.keying_source)
                 self.keying_port_var.set(loaded.keying_port)
+                self.external_logger_var.set(loaded.external_logger)
                 self.audio_tone_var.set(str(loaded.cw_tone_hz))
                 self.audio_device_var.set(str(loaded.audio_device) if loaded.audio_device >= 0 else "")
         except LogValidationError as exc:
             messagebox.showwarning("設定読み込み", str(exc), parent=self.root)
         self._refresh_band_choices()
+        self._show_export_status()
         self._update_transport_buttons()
         self._update_source_controls()
         # A manual frequency is only valid after an explicit click this session.
@@ -254,6 +258,17 @@ class DesktopApp:
         ttk.Entry(keying_line, textvariable=self.keying_port_var, width=9).pack(side="left")
         ttk.Label(keying, text="出力回路/プロトコル未確定のためKEY操作は行いません。設定のみ保存します。",
                   foreground="#8a4b00").pack(anchor="w", pady=(4, 0))
+        logger_frame = ttk.LabelFrame(wrapper, text="既存ロギングソフト連携（取込みファイルを自動更新）", padding=9)
+        logger_frame.pack(fill="x", pady=(10, 0))
+        logger_modes = ttk.Frame(logger_frame)
+        logger_modes.pack(fill="x")
+        for name, label in (("NONE", "内部のみ"), ("CTESTWIN", "CTESTWIN"), ("ZLOG", "zLog令和版")):
+            ttk.Radiobutton(logger_modes, text=label, variable=self.external_logger_var,
+                            value=name).pack(side="left", padx=(0, 15))
+        ttk.Label(logger_frame, text="CTESTWIN: TXT形式 / zLog: ADIF形式。相手ソフトへの取込み操作は別途必要です。",
+                  foreground="#505c6b", wraplength=565).pack(anchor="w", pady=(4, 0))
+        ttk.Label(logger_frame, textvariable=self.external_log_var,
+                  foreground="#505c6b", wraplength=560).pack(anchor="w", pady=(4, 0))
         buttons = ttk.Frame(wrapper)
         buttons.pack(fill="x", pady=(14, 8))
         ttk.Button(buttons, text="設定を保存", command=self._on_save).pack(side="left", padx=(0, 10))
@@ -474,7 +489,42 @@ class DesktopApp:
                                self.address_override_var.get(),
                                self.audio_source_var.get(), self.radio_state_source_var.get(),
                                self.manual_frequency_var.get(), self.manual_mode_var.get(),
-                               self.keying_source_var.get(), self.keying_port_var.get()).checked()
+                               self.keying_source_var.get(), self.keying_port_var.get(),
+                               self.external_logger_var.get()).checked()
+
+    def _show_export_status(self, *, success: str | None = None, error: str | None = None):
+        if error:
+            self.external_log_var.set("外部ログ出力失敗（内部ログは維持）: " + error)
+            return
+        if self.settings is None or self.settings.external_logger == "NONE":
+            self.external_log_var.set("外部ロギング: 未使用（内部SQLiteへ記録）")
+            return
+        dest = self.storage.external_export_path(self.settings)
+        self.external_log_var.set(success or
+            f"{self.settings.external_logger} 取込用ファイル: {dest.name}（アプリへ自動登録は未検証）")
+
+    def _export_external(self):
+        if self.settings is None:
+            messagebox.showerror("外部ログ出力", "先に自局設定を保存してください。", parent=self.log_window)
+            return
+        if self.settings.external_logger == "NONE":
+            messagebox.showinfo("外部ログ出力", "設定画面でCTESTWINまたはzLogを選択して保存してください。",
+                                parent=self.log_window)
+            return
+        try:
+            path = self.storage.export_external(self.settings)
+        except (OSError, LogValidationError, sqlite3.DatabaseError) as exc:
+            self._show_export_status(error=str(exc))
+            messagebox.showerror("外部ログ出力", str(exc), parent=self.log_window)
+            return
+        self._show_export_status(success=f"取込ファイル更新: {path}（外部ソフトで取り込んでください）")
+        messagebox.showinfo(
+            "外部ログ出力",
+            f"取り込み用ファイルを更新しました。\n{path}\n\n"
+            "CTESTWIN/zLog側でインポートしてください。\n"
+            "同じ全件ファイルの重複インポートにご注意ください。",
+            parent=self.log_window,
+        )
 
     def _on_save(self):
         try:
@@ -504,6 +554,18 @@ class DesktopApp:
         self.manual_mode_var.set(value.manual_cw_mode)
         self.keying_source_var.set(value.keying_source)
         self.keying_port_var.set(value.keying_port)
+        self.external_logger_var.set(value.external_logger)
+        # Changing the target logger must export already-confirmed historical QSOs.
+        if value.external_logger != "NONE":
+            try:
+                destination = self.storage.export_external(value)
+                self._show_export_status(success=f"取込用ファイル更新: {destination.name}（外部アプリへの反映は未確認）")
+            except (OSError, LogValidationError, sqlite3.DatabaseError) as exc:
+                self._show_export_status(error=str(exc))
+                messagebox.showwarning("外部ログ出力", "設定は保存済みですが外部ログ出力に失敗: " + str(exc),
+                                       parent=self.root)
+        else:
+            self._show_export_status()
         self._update_transport_buttons()
         self._update_source_controls()
         self.audio_tone_var.set(str(value.cw_tone_hz))
@@ -691,6 +753,7 @@ class DesktopApp:
         control = ttk.Frame(outer)
         control.pack(fill="x", pady=(10, 0))
         ttk.Button(control, text="CSVの保存場所を開く", command=self._open_folder).pack(side="left")
+        ttk.Button(control, text="既存ログ用ファイル出力", command=self._export_external).pack(side="left", padx=(10, 0))
         ttk.Label(control, text="※「重複候補」は表示用の簡易判定。公式得点ではありません。", foreground="#505c6b").pack(side="left", padx=12)
         self._log_stamp = None
         self._refresh_log(force=True)
@@ -774,8 +837,22 @@ class DesktopApp:
             # append_qso checks all remaining fields.
             if not messagebox.askyesno("QSO確定確認", "実際に交信が成立し、相手局と交換ナンバーを確認しましたか？\nこの内容でログへ追記します。", parent=self.log_window):
                 return
-            self.storage.append_qso(self.settings, qso,
+            _, external = self.storage.record_and_export(self.settings, qso,
                                     frequency_hz=live.frequency_hz if live else None)
+            if external:
+                self._show_export_status(success=f"取込ファイル更新: {external.name}（外部ソフトでインポート）")
+        except ExternalExportAfterCommit as exc:
+            self._show_export_status(error=str(exc))
+            messagebox.showwarning(
+                "内部ログ保存済み・外部出力失敗",
+                str(exc) + "\n\n交信の重複登録はしないでください。ファイル出力ボタンから再試行できます。",
+                parent=self.log_window,
+            )
+            self.other_call_var.set("")
+            self.other_nr_var.set("")
+            self._refresh_log(force=True)
+            self._update_worked_status()
+            return
         except (LogValidationError, OSError, ValueError, sqlite3.DatabaseError) as exc:
             messagebox.showerror("ログ登録失敗", str(exc), parent=self.log_window)
             return
