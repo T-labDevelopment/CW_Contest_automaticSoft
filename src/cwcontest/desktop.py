@@ -18,6 +18,7 @@ from .icom_models import MODELS, BY_NAME
 from .receive_monitor import AudioDecodeMonitor, CandidateTracker, ReceiveUpdate, decode_file
 from .candidate_selection import evaluate_candidates
 from .usb_pilot import usb_pilot_settings, usb_pilot_models, is_usb_pilot_settings
+from .pilot_engine import simulate_qso, PilotRejected
 
 CONTEST_LABELS = {"ALL_JA": "ALL JA", "ACAG": "全市全郡"}
 LABEL_TO_CONTEST = {v: k for k, v in CONTEST_LABELS.items()}
@@ -159,6 +160,8 @@ class DesktopApp:
         pilot = ttk.LabelFrame(wrapper, text="USB直結パイロット（ハードウェア開発は保留）", padding=9)
         pilot.pack(fill="x", pady=(0, 10))
         ttk.Button(pilot, text="USB直結設定を適用", command=self._apply_usb_pilot).pack(anchor="w")
+        ttk.Button(pilot, text="模擬QSOを試す（無線機へ送信しない）",
+                   command=self._open_pilot_simulation).pack(anchor="w", pady=(6, 0))
         ttk.Label(pilot, textvariable=self.usb_pilot_var, wraplength=560).pack(anchor="w", pady=(5, 0))
         ttk.Label(pilot, text="USB Audio + USB CI-V + CW 17h（送信タイミングは無線機内蔵キーヤー）。実機RF送信は未検証・無効。",
                   foreground="#505c6b", wraplength=560).pack(anchor="w", pady=(3, 0))
@@ -329,6 +332,53 @@ class DesktopApp:
         self._update_source_controls()
         self._update_usb_pilot_status()
         self.notice_var.set("USB直結設定を適用しました。設定保存→無線機確認→USB受信開始の順で検証。RF送信は禁止。")
+
+    def _open_pilot_simulation(self):
+        """Launch a strictly offline CQ/one-station QSO rehearsal window."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("USB直結パイロット / 模擬QSO（実送信なし）")
+        dialog.geometry("700x470")
+        dialog.minsize(540, 370)
+        frame = ttk.Frame(dialog, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="※すべて模擬データです。CI-Vに書き込まず、交信ログも記録しません。",
+                  foreground="#9b3b3b", wraplength=640).pack(anchor="w")
+        call_line = ttk.Frame(frame)
+        call_line.pack(fill="x", pady=(12, 5))
+        ttk.Label(call_line, text="受信した呼出（複数局可）").pack(side="left")
+        call_var = tk.StringVar(value="JA2BBB JR1XYZ")
+        ttk.Entry(call_line, textvariable=call_var).pack(side="left", fill="x", expand=True, padx=8)
+        nr_line = ttk.Frame(frame)
+        nr_line.pack(fill="x", pady=5)
+        ttk.Label(nr_line, text="選択局からの受信NR").pack(side="left")
+        nr_var = tk.StringVar(value="5NN 10M")
+        ttk.Entry(nr_line, textvariable=nr_var).pack(side="left", fill="x", expand=True, padx=8)
+        output = tk.Text(frame, wrap="word", height=13, state="disabled")
+        output.pack(fill="both", expand=True, pady=(12, 0))
+
+        def run_demo():
+            output.configure(state="normal")
+            output.delete("1.0", "end")
+            try:
+                if self.settings is None:
+                    raise PilotRejected("自局情報・コンテスト開催期間を設定保存してください")
+                # Always use a simulated frequency; never suggest that this
+                # confirms the connected radio is tuned to a given frequency.
+                result = simulate_qso(self.settings, self.storage,
+                                      decoded_calls=call_var.get(), decoded_exchange=nr_var.get())
+                output.insert("end", f"【完全オフライン模擬試験】\n"
+                              f"選択局: {result.selected_callsign}\n"
+                              f"仮想時刻: {result.simulated_time_jst:%Y-%m-%d %H:%M JST}\n\n")
+                for item in result.trace:
+                    output.insert("end", f"{item.direction}: {item.message}\n")
+                output.insert("end", "\nQSOデータは画面表示のみ。実交信ログへの登録なし。\n")
+            except (PilotRejected, ValueError, OSError) as exc:
+                output.insert("end", f"模擬試験を実行できません: {exc}\n")
+            finally:
+                output.configure(state="disabled")
+
+        ttk.Button(frame, text="模擬QSO実行（送信なし）", command=run_demo).pack(anchor="w", pady=(9, 0))
+        return dialog
 
     def _update_transport_buttons(self):
         model = BY_NAME.get(self.radio_model_var.get())

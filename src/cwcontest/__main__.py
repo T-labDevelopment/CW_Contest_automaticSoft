@@ -10,6 +10,26 @@ def main() -> int:
         from .desktop import main as launch_desktop
         launch_desktop()
         return 0
+    if len(sys.argv) > 1 and sys.argv[1] == "decode-deepcw":
+        from .deepcw_bridge import DeepCWConfig, DeepCWUnavailable, decode_wav_deepcw
+        p = argparse.ArgumentParser(description="DeepCW WAV offline test (requires separately installed DeepCW)")
+        p.add_argument("command")
+        p.add_argument("--python", required=True, dest="python_exe")
+        p.add_argument("--script", required=True)
+        p.add_argument("--model", required=True)
+        p.add_argument("--metadata", required=True)
+        p.add_argument("--wav", required=True)
+        args = p.parse_args()
+        try:
+            result = decode_wav_deepcw(args.wav,
+                DeepCWConfig(Path(args.python_exe), Path(args.script),
+                             Path(args.model), Path(args.metadata)))
+            print(result.text)
+            print("注意：復号候補であり、交信成立・送信許可ではありません", file=sys.stderr)
+            return 0
+        except DeepCWUnavailable as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     if len(sys.argv) > 1 and sys.argv[1] in {
         "radio-check", "cw-send", "cw-abort", "audio-devices", "audio-record", "decode-wav"
     }:
