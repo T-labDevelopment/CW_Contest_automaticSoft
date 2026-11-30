@@ -12,6 +12,7 @@ if ($LASTEXITCODE -ne 0) { throw 'App dependency install failed' }
 & $python -m PyInstaller --noconfirm --clean --onefile --windowed `
   --name IC7300_CW_AutoContest --paths src `
   --collect-all sounddevice --hidden-import serial.tools.list_ports `
+  --add-data "scripts/deepcw_stream_worker.py;scripts" `
   scripts/run_desktop.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed' }
 Write-Host ('Created: ' + (Join-Path $project 'dist\IC7300_CW_AutoContest.exe'))
