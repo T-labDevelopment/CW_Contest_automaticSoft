@@ -49,6 +49,7 @@ class DesktopSettings:
     keying_source: str = "CIV"               # selection only: TX is disabled
     keying_port: str = ""                    # external USB keyer port (not yet driven)
     external_logger: str = "NONE"             # NONE / CTESTWIN / ZLOG
+    operation_mode: str = "RUN"               # RUN (CQ) / S_AND_P (CQ応答)
 
     def checked(self) -> "DesktopSettings":
         call = self.station_callsign.strip().upper()
@@ -114,11 +115,13 @@ class DesktopSettings:
             raise LogValidationError("USB Audioデバイス番号が不正です。")
         if not isinstance(self.cw_tone_hz, int) or not 400 <= self.cw_tone_hz <= 1100:
             raise LogValidationError("CWトーンは400～1100Hzで指定してください。")
+        if self.operation_mode not in {"RUN", "S_AND_P"}:
+            raise LogValidationError("運用方式はRUN（CQ）かS&P（呼び回り）を指定してください。")
         return DesktopSettings(call, contest, nr, band, start, end, port,
                                self.audio_device, self.cw_tone_hz, self.radio_model,
                                self.civ_transport, self.civ_address_override.strip().upper(),
                                self.audio_source, self.radio_state_source,
-                               frequency, self.manual_cw_mode, self.keying_source, key_port, logger)
+                               frequency, self.manual_cw_mode, self.keying_source, key_port, logger, self.operation_mode)
 
     @property
     def contest_window(self) -> tuple[datetime, datetime] | None:
@@ -194,7 +197,7 @@ class DesktopStorage:
         accepted = mandatory | {"contest_start_jst", "contest_end_jst", "civ_port", "audio_device", "cw_tone_hz",
                                 "radio_model", "civ_transport", "civ_address_override", "audio_source",
                                 "radio_state_source", "manual_frequency_mhz", "manual_cw_mode",
-                                "keying_source", "keying_port", "external_logger"}
+                                "keying_source", "keying_port", "external_logger", "operation_mode"}
         if not isinstance(raw, dict) or not mandatory.issubset(raw) or not set(raw).issubset(accepted):
             raise LogValidationError("設定ファイルの項目が不正です。")
         return DesktopSettings(**raw).checked()
