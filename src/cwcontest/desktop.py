@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import os
 import sqlite3
 from queue import Empty, Queue
@@ -19,6 +20,8 @@ from .receive_monitor import AudioDecodeMonitor, CandidateTracker, ReceiveUpdate
 from .candidate_selection import evaluate_candidates
 from .usb_pilot import usb_pilot_settings, usb_pilot_models, is_usb_pilot_settings
 from .pilot_engine import simulate_qso, simulate_sp_qso, PilotRejected
+from .deepcw_live import DeepCWLiveClient, DeepCWLiveConfig
+from .sp_live import SPLiveCoordinator
 
 CONTEST_LABELS = {"ALL_JA": "ALL JA", "ACAG": "全市全郡"}
 LABEL_TO_CONTEST = {v: k for k, v in CONTEST_LABELS.items()}
@@ -43,6 +46,13 @@ class DesktopApp:
         self.selected_station: str | None = None  # stale candidates invalidated on band changes
         self.candidate_tracker = CandidateTracker()
         self.rx_monitor: AudioDecodeMonitor | None = None
+        self.deepcw_live: DeepCWLiveClient | None = None
+        self.sp_live: SPLiveCoordinator | None = None
+        self.sp_live_var = tk.StringVar(value="DeepCWライブ：停止（送信禁止）")
+        self.deepcw_python_var = tk.StringVar(value="")
+        self.deepcw_decoder_var = tk.StringVar(value="")
+        self.deepcw_model_var = tk.StringVar(value="")
+        self.deepcw_metadata_var = tk.StringVar(value="")
         self.rx_events: Queue[ReceiveUpdate] = Queue()
         self.rx_var = tk.StringVar(value="PC CW受信停止中（送信禁止）")
         self.rx_text_var = tk.StringVar(value="最後の復号: --")
@@ -79,6 +89,7 @@ class DesktopApp:
         self.other_rst_var = tk.StringVar(value="599")
         self._configure_root()
         self._create_settings_ui()
+        self._load_deepcw_paths()
         try:
             loaded = self.storage.load_settings()
             # An empty form is intentional for new users; it must not invent a callsign.
@@ -266,6 +277,27 @@ class DesktopApp:
         ttk.Button(tone_line, text="WAV試験", command=self._open_rx_wav).pack(side="left", padx=(6, 0))
         ttk.Label(audio, textvariable=self.rx_var).pack(anchor="w", pady=(6, 0))
         ttk.Label(audio, textvariable=self.rx_text_var, wraplength=560).pack(anchor="w", pady=(4, 0))
+        deepcw_box = ttk.LabelFrame(wrapper, text="DeepCWライブ / S&P受信試験（外部モデル・RF送信禁止）", padding=9)
+        deepcw_box.pack(fill="x", pady=(10, 0))
+        for title, variable, label, filetypes in (
+            ("Python実行ファイル", self.deepcw_python_var, "Python実行ファイル", [("実行ファイル", "*.exe"), ("すべて", "*")]),
+            ("DeepCW公式Python例", self.deepcw_decoder_var, "decode_morse.py", [("Python", "*.py")]),
+            ("ONNXモデル", self.deepcw_model_var, "model.onnx", [("ONNX", "*.onnx")]),
+            ("モデルメタデータ", self.deepcw_metadata_var, "model.onnx.json", [("JSON", "*.json")]),
+        ):
+            line = ttk.Frame(deepcw_box)
+            line.pack(fill="x", pady=1)
+            ttk.Label(line, text=title, width=19).pack(side="left")
+            ttk.Entry(line, textvariable=variable, width=34).pack(side="left", fill="x", expand=True)
+            ttk.Button(line, text="選択", command=lambda v=variable, t=label, ft=filetypes: self._browse_deepcw(v,t,ft)).pack(side="left")
+        deepcw_buttons = ttk.Frame(deepcw_box)
+        deepcw_buttons.pack(fill="x", pady=(5, 0))
+        ttk.Button(deepcw_buttons, text="DeepCWライブ受信開始", command=self._start_deepcw_live).pack(side="left")
+        ttk.Button(deepcw_buttons, text="DeepCW停止", command=self._stop_deepcw_live).pack(side="left", padx=(5, 0))
+        ttk.Button(deepcw_buttons, text="S&P模擬送信を進める", command=self._simulate_sp_tx).pack(side="left", padx=(5, 0))
+        ttk.Label(deepcw_box, textvariable=self.sp_live_var, wraplength=565).pack(anchor="w", pady=(6, 0))
+        ttk.Label(deepcw_box, text="モデルは同梱しません。Python環境にNumPy・ONNX Runtimeが必要。ライブ処理は受信専用でログも保存しません。",
+                  foreground="#505c6b", wraplength=565).pack(anchor="w", pady=(4, 0))
         keying = ttk.LabelFrame(wrapper, text="CWキーイング設定（現在は送信機能無効）", padding=9)
         keying.pack(fill="x", pady=(10, 0))
         keying_line = ttk.Frame(keying)
@@ -449,6 +481,9 @@ class DesktopApp:
         self.candidate_tracker.clear()
         if self.rx_monitor is not None:
             self.rx_monitor.invalidate()
+        if self.deepcw_live is not None:
+            self.deepcw_live.invalidate()
+            self._stop_deepcw_live()
         self._refresh_candidates()
         self.radio_var.set("手動周波数変更：再保存・再確定が必要です（送信禁止）")
         self._update_worked_status()
@@ -513,6 +548,98 @@ class DesktopApp:
                 break
         self.rx_var.set(f"録音入力 {len(devices)} 件（USB AudioまたはLINE INを選択）")
 
+    @property
+    def _deepcw_paths_file(self) -> Path:
+        return self.storage.base_dir / "deepcw_paths.json"
+
+    def _load_deepcw_paths(self):
+        try:
+            raw = json.loads(self._deepcw_paths_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            for key, var in (("python_exe", self.deepcw_python_var),
+                             ("decoder_script", self.deepcw_decoder_var),
+                             ("model", self.deepcw_model_var),
+                             ("metadata", self.deepcw_metadata_var)):
+                if isinstance(raw.get(key), str):
+                    var.set(raw[key])
+        except (OSError, ValueError):
+            # Missing/corrupt optional paths do not break USB receive.
+            return
+
+    def _save_deepcw_paths(self):
+        path = self._deepcw_paths_file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(path.name + ".tmp")
+        raw = {"python_exe": self.deepcw_python_var.get(),
+               "decoder_script": self.deepcw_decoder_var.get(),
+               "model": self.deepcw_model_var.get(),
+               "metadata": self.deepcw_metadata_var.get()}
+        temp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+
+    def _browse_deepcw(self, variable, title, filetypes):
+        path = filedialog.askopenfilename(parent=self.root, title=title, filetypes=filetypes)
+        if path:
+            variable.set(path)
+
+    def _start_deepcw_live(self):
+        """Start receive-only DeepCW and attach it to existing USB Audio stream."""
+        try:
+            if self.settings is None or self.settings.operation_mode != "S_AND_P":
+                raise ValueError("設定保存済みのS&Pモードで実行してください")
+            if self._read_form() != self.settings:
+                raise ValueError("設定内容を保存してから開始してください")
+            if self.settings.radio_state_source == "CIV" and self.verified_radio_model is None:
+                raise ValueError("無線機確認を完了してから開始してください")
+            if self.radio_state is None or self.radio_state.band is None or not self.radio_state.cw_mode:
+                raise ValueError("実機CW周波数・モードを取得してから開始してください")
+            config = DeepCWLiveConfig(Path(self.deepcw_python_var.get()),
+                                      Path(self.deepcw_decoder_var.get()),
+                                      Path(self.deepcw_model_var.get()),
+                                      Path(self.deepcw_metadata_var.get())).checked()
+            def already_worked(call):
+                # Live preview is safe outside contest hours; this is strictly
+                # the same-band duplicate check, not a TX authorization gate.
+                return self.storage.already_worked(self.settings, call, self.radio_state.band)
+            self._stop_deepcw_live()
+            if self.rx_monitor is None:
+                self._start_rx()
+                if self.rx_monitor is None:
+                    return
+            client = DeepCWLiveClient(config, self.rx_events)
+            client.start()
+            self.deepcw_live = client
+            self.sp_live = SPLiveCoordinator(self.settings.station_callsign, self.settings.sent_nr,
+                                             self.radio_state.band, worked=already_worked)
+            self.rx_monitor.audio_sink = client.feed_pcm
+            try:
+                self._save_deepcw_paths()
+            except OSError as exc:
+                self.sp_live_var.set(f"DeepCW設定保存失敗: {exc}")
+            else:
+                self.sp_live_var.set("DeepCWを準備中（S&P受信専用・模擬送信のみ）")
+        except (ValueError, OSError, RuntimeError) as exc:
+            self._stop_deepcw_live()
+            messagebox.showerror("DeepCWライブ", str(exc), parent=self.root)
+
+    def _stop_deepcw_live(self):
+        if self.rx_monitor is not None:
+            self.rx_monitor.audio_sink = None
+        if self.deepcw_live is not None:
+            self.deepcw_live.stop()
+            self.deepcw_live = None
+        self.sp_live = None
+        self.sp_live_var.set("DeepCWライブ停止（送信禁止）")
+
+    def _simulate_sp_tx(self):
+        if self.sp_live is None:
+            self.sp_live_var.set("まずDeepCWライブを開始してください（送信なし）")
+            return
+        result = self.sp_live.simulate_tx_step()
+        self.sp_live_var.set(result.message +
+                             (f" / 模擬送信文: {result.tx_preview}" if result.tx_preview else ""))
+
     def _start_rx(self):
         try:
             device, tone = self._audio_device_id(), int(self.audio_tone_var.get())
@@ -533,6 +660,7 @@ class DesktopApp:
         receiver.start()
 
     def _stop_rx(self):
+        self._stop_deepcw_live()
         if self.rx_monitor is not None:
             self.rx_monitor.stop()
             self.rx_monitor = None
@@ -566,10 +694,29 @@ class DesktopApp:
             while True:
                 result = self.rx_events.get_nowait()
                 if result.error:
+                    if result.origin == "DeepCW LIVE":
+                        self.sp_live_var.set(result.error)
+                        if self.sp_live is not None and any(word in result.error for word in (
+                                "終了", "遅延", "停止", "失敗", "モデル", "超過", "条件変更", "リセット")):
+                            self.sp_live.reset(result.error)
                     self.rx_var.set(result.error)
+                    if result.origin != "DeepCW LIVE" and "PC音声監視を終了" in result.error:
+                        self._stop_deepcw_live()
+                    if result.origin != "DeepCW LIVE" and ("オーバーフロー" in result.error or "クリッピング" in result.error):
+                        if self.deepcw_live is not None:
+                            self.deepcw_live.invalidate()
+                        if self.sp_live is not None:
+                            self.sp_live.reset("音声入力異常")
                     if "停止" in result.error or "オーバーフロー" in result.error or "クリッピング" in result.error:
                         self.candidate_tracker.clear()
                 else:
+                    if result.origin == "DeepCW LIVE":
+                        if self.sp_live is not None and result.text:
+                            status = self.sp_live.observe(result.text)
+                            self.sp_live_var.set(status.message +
+                                (f" / 対象: {status.station}" if status.station else ""))
+                        elif self.sp_live is not None:
+                            self.sp_live_var.set("DeepCWモデル起動済み・CQ受信待ち（送信禁止）")
                     self.rx_text_var.set(f"{result.origin}復号: {result.text or '--'}  "
                                          f"/ {result.wpm or '--'} WPM")
                     self.candidate_tracker.observe(result.text)
@@ -741,6 +888,7 @@ class DesktopApp:
         self.radio_monitor.start()
 
     def _disconnect_radio(self):
+        self._stop_deepcw_live()
         if self.radio_monitor is not None:
             self.radio_monitor.stop()
             self.radio_monitor = None
@@ -752,6 +900,9 @@ class DesktopApp:
         self.candidate_tracker.clear()
         if self.rx_monitor is not None:
             self.rx_monitor.invalidate()
+        if self.deepcw_live is not None:
+            self.deepcw_live.invalidate()
+            self._stop_deepcw_live()
         self._refresh_candidates()
         self.radio_var.set("CI-V未接続（受信状態不明 / 自動送信禁止）")
         self._update_worked_status()
@@ -785,6 +936,7 @@ class DesktopApp:
                         self.candidate_tracker.clear()
                         if self.rx_monitor is not None:
                             self.rx_monitor.invalidate()
+                        self._stop_deepcw_live()
                         self._refresh_candidates()
                         self.notice_var.set("周波数またはモード変更：旧受信候補を破棄しました（送信禁止）")
                     warning = "CWコンテスト帯域内" if state.in_cw_contest_segment else "CWコンテスト帯域外"
@@ -801,6 +953,7 @@ class DesktopApp:
                     self.candidate_tracker.clear()
                     if self.rx_monitor is not None:
                         self.rx_monitor.invalidate()
+                    self._stop_deepcw_live()
                     self._refresh_candidates()
                     self.radio_var.set(update.error or "CI-V取得失敗（自動送信禁止）")
                 self._update_worked_status()
