@@ -43,7 +43,7 @@ jobs:
           Write-Host "Standalone EXE verified: $($result.application)"
       - uses: actions/upload-artifact@v4
         with:
-          name: IC7300_CW_AutoContest_${{ github.ref_name }}_Windows_x64
+          name: IC7300_CW_AutoContest_v0.9.1_Windows_x64
           path: dist/IC7300_CW_AutoContest.exe
           if-no-files-found: error
           retention-days: 30
