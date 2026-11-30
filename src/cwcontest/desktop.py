@@ -22,6 +22,7 @@ from .usb_pilot import usb_pilot_settings, usb_pilot_models, is_usb_pilot_settin
 from .pilot_engine import simulate_qso, simulate_sp_qso, PilotRejected
 from .deepcw_live import DeepCWLiveClient, DeepCWLiveConfig
 from .sp_live import SPLiveCoordinator
+from .rx_diagnostics import RxTrace, replay_sp_wav
 
 CONTEST_LABELS = {"ALL_JA": "ALL JA", "ACAG": "全市全郡"}
 LABEL_TO_CONTEST = {v: k for k, v in CONTEST_LABELS.items()}
@@ -48,6 +49,11 @@ class DesktopApp:
         self.rx_monitor: AudioDecodeMonitor | None = None
         self.deepcw_live: DeepCWLiveClient | None = None
         self.sp_live: SPLiveCoordinator | None = None
+        self.rx_trace: RxTrace | None = None
+        self.replay_thread: Thread | None = None
+        self.replay_results: Queue[tuple[str, object]] = Queue()
+        self.replay_times_var = tk.StringVar(value="")
+        self.diagnostics_var = tk.StringVar(value="DeepCW診断ログ：未開始")
         self.sp_live_var = tk.StringVar(value="DeepCWライブ：停止（送信禁止）")
         self.deepcw_python_var = tk.StringVar(value="")
         self.deepcw_decoder_var = tk.StringVar(value="")
@@ -129,6 +135,7 @@ class DesktopApp:
         self._schedule_poll(1000, self._poll_log)
         self._schedule_poll(200, self._poll_radio_events)
         self._schedule_poll(300, self._poll_rx_events)
+        self._schedule_poll(350, self._poll_replay_results)
 
     def _schedule_poll(self, delay_ms: int, callback):
         if self._closing:
@@ -295,6 +302,12 @@ class DesktopApp:
         ttk.Button(deepcw_buttons, text="DeepCWライブ受信開始", command=self._start_deepcw_live).pack(side="left")
         ttk.Button(deepcw_buttons, text="DeepCW停止", command=self._stop_deepcw_live).pack(side="left", padx=(5, 0))
         ttk.Button(deepcw_buttons, text="S&P模擬送信を進める", command=self._simulate_sp_tx).pack(side="left", padx=(5, 0))
+        replay_line = ttk.Frame(deepcw_box)
+        replay_line.pack(fill="x", pady=(6, 0))
+        ttk.Button(replay_line, text="録音WAVをリプレイ検証", command=self._start_sp_wav_replay).pack(side="left")
+        ttk.Label(replay_line, text="模擬送信ボタンの時刻(秒・任意)").pack(side="left", padx=(10, 3))
+        ttk.Entry(replay_line, textvariable=self.replay_times_var, width=16).pack(side="left")
+        ttk.Label(deepcw_box, textvariable=self.diagnostics_var, wraplength=565).pack(anchor="w", pady=(4, 0))
         ttk.Label(deepcw_box, textvariable=self.sp_live_var, wraplength=565).pack(anchor="w", pady=(6, 0))
         ttk.Label(deepcw_box, text="モデルは同梱しません。Python環境にNumPy・ONNX Runtimeが必要。ライブ処理は受信専用でログも保存しません。",
                   foreground="#505c6b", wraplength=565).pack(anchor="w", pady=(4, 0))
@@ -583,6 +596,63 @@ class DesktopApp:
         if path:
             variable.set(path)
 
+    def _start_sp_wav_replay(self):
+        """Select an existing RX WAV; replay without radio, keys or logger writes."""
+        try:
+            if self.settings is None or self.settings.operation_mode != "S_AND_P":
+                raise ValueError("設定保存済みのS&Pモードで実行してください")
+            if self._read_form() != self.settings:
+                raise ValueError("設定変更は保存してからリプレイを開始してください")
+            if self.deepcw_live is not None or self.rx_monitor is not None:
+                raise ValueError("録音リプレイ中はライブ受信を停止してください")
+            if self.replay_thread is not None and self.replay_thread.is_alive():
+                raise ValueError("録音リプレイはすでに実行中です")
+            config = DeepCWLiveConfig(Path(self.deepcw_python_var.get()),
+                                      Path(self.deepcw_decoder_var.get()),
+                                      Path(self.deepcw_model_var.get()),
+                                      Path(self.deepcw_metadata_var.get())).checked()
+            positions = self.replay_times_var.get().strip().replace(",", " ").split()
+            actions = tuple(float(t) for t in positions)
+            if any(not (0 <= t < 86400) for t in actions) or actions != tuple(sorted(actions)):
+                raise ValueError("模擬送信時刻は0秒以上の昇順で指定してください")
+            wav = filedialog.askopenfilename(parent=self.root, title="DeepCW検証用のCW録音WAVを選択",
+                                             filetypes=[("WAV音声", "*.wav")])
+            if not wav:
+                return
+            from datetime import timezone
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            output = self.storage.base_dir / "diagnostics" / f"sp_replay_{stamp}.jsonl"
+            station, nr, band = self.settings.station_callsign, self.settings.sent_nr, self.settings.band
+            self.diagnostics_var.set(f"WAVリプレイ中：{Path(wav).name} / {output}")
+            def task():
+                try:
+                    result = replay_sp_wav(wav, config, station, nr, band, output,
+                                           operator_actions=actions)
+                    self.replay_results.put(("success", result))
+                except Exception as exc:
+                    self.replay_results.put(("error", str(exc)))
+            self.replay_thread = Thread(target=task, daemon=True, name="S&P-WAV-Replay")
+            self.replay_thread.start()
+        except (ValueError, OSError, RuntimeError) as exc:
+            messagebox.showerror("WAVリプレイ", str(exc), parent=self.root)
+
+    def _poll_replay_results(self):
+        if self._closing:
+            return
+        try:
+            while True:
+                kind, payload = self.replay_results.get_nowait()
+                if kind == "success":
+                    result = payload
+                    self.diagnostics_var.set(
+                        f"WAV検証終了: {result['state']} / CQ候補={result['selected_calls']} / "
+                        f"呼び返し={result['pickups']} / 認識エラー={result['errors']} / 保存: {result['trace']}")
+                else:
+                    self.diagnostics_var.set(f"WAV検証失敗: {payload}")
+        except Empty:
+            pass
+        self._schedule_poll(350, self._poll_replay_results)
+
     def _start_deepcw_live(self):
         """Start receive-only DeepCW and attach it to existing USB Audio stream."""
         try:
@@ -612,6 +682,17 @@ class DesktopApp:
             self.deepcw_live = client
             self.sp_live = SPLiveCoordinator(self.settings.station_callsign, self.settings.sent_nr,
                                              self.radio_state.band, worked=already_worked)
+            try:
+                from datetime import timezone
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                self.rx_trace = RxTrace(self.storage.base_dir / "diagnostics" / f"sp_live_{stamp}.jsonl")
+                self.rx_trace.record("session_config", station=self.settings.station_callsign,
+                                     band=self.radio_state.band, mode=self.settings.operation_mode,
+                                     hardware="receive_only", transmit_enabled=False)
+                self.diagnostics_var.set(f"受信診断ログ: {self.rx_trace.path}")
+            except OSError as exc:
+                self.rx_trace = None
+                self.notice_var.set(f"受信診断記録の開始に失敗: {exc}")
             self.rx_monitor.audio_sink = client.feed_pcm
             try:
                 self._save_deepcw_paths()
@@ -624,6 +705,9 @@ class DesktopApp:
             messagebox.showerror("DeepCWライブ", str(exc), parent=self.root)
 
     def _stop_deepcw_live(self):
+        if self.rx_trace is not None:
+            self.rx_trace.close()
+            self.rx_trace = None
         if self.rx_monitor is not None:
             self.rx_monitor.audio_sink = None
         if self.deepcw_live is not None:
@@ -637,6 +721,9 @@ class DesktopApp:
             self.sp_live_var.set("まずDeepCWライブを開始してください（送信なし）")
             return
         result = self.sp_live.simulate_tx_step()
+        if self.rx_trace is not None:
+            self.rx_trace.record("simulated_tx_button", state=result.state,
+                                 station=result.station, preview=result.tx_preview)
         self.sp_live_var.set(result.message +
                              (f" / 模擬送信文: {result.tx_preview}" if result.tx_preview else ""))
 
@@ -694,6 +781,9 @@ class DesktopApp:
             while True:
                 result = self.rx_events.get_nowait()
                 if result.error:
+                    if self.rx_trace is not None:
+                        self.rx_trace.record("decoder_error" if result.origin == "DeepCW LIVE" else "audio_error",
+                                             message=result.error, origin=result.origin)
                     if result.origin == "DeepCW LIVE":
                         self.sp_live_var.set(result.error)
                         if self.sp_live is not None and any(word in result.error for word in (
@@ -711,8 +801,15 @@ class DesktopApp:
                         self.candidate_tracker.clear()
                 else:
                     if result.origin == "DeepCW LIVE":
+                        if self.rx_trace is not None and (result.event == "ready" or result.text):
+                            self.rx_trace.record("decoder_ready" if result.event == "ready" else "rx_text",
+                                                 text=result.text, audio_seconds=result.audio_seconds)
                         if self.sp_live is not None and result.text:
+                            old = self.sp_live.session.state.name
                             status = self.sp_live.observe(result.text)
+                            if self.rx_trace is not None and status.state != old:
+                                self.rx_trace.record("sp_transition", from_state=old, to_state=status.state,
+                                                     station=status.station)
                             self.sp_live_var.set(status.message +
                                 (f" / 対象: {status.station}" if status.station else ""))
                         elif self.sp_live is not None:

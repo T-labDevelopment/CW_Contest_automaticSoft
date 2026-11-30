@@ -94,6 +94,15 @@ class DeepCWLiveClient:
         except Full:
             self._discard_backlog("DeepCW推論遅延：入力キュー超過（候補破棄）")
 
+    def finish_input(self) -> None:
+        """Flush the PCM queue at EOF, without discarding unprocessed audio."""
+        if self._stop.is_set() or self.process is None:
+            raise RuntimeError("DeepCWワーカーが起動していません")
+        try:
+            self._items.put("flush", timeout=5.0)
+        except Full as exc:
+            raise RuntimeError("DeepCWフラッシュ要求を送信できません（入力処理遅延）") from exc
+
     def invalidate(self) -> None:
         if self.process is None:
             return
@@ -123,6 +132,7 @@ class DeepCWLiveClient:
                 if item is None:
                     break
                 packet = ({"reset": True} if item == "reset" else
+                          {"flush": True} if item == "flush" else
                           {"pcm16_b64": base64.b64encode(item).decode("ascii")})
                 self.process.stdin.write(json.dumps(packet, separators=(",", ":")) + "\n")
                 self.process.stdin.flush()
@@ -140,11 +150,14 @@ class DeepCWLiveClient:
                 kind = payload.get("kind")
                 if kind == "ready":
                     self._ready = True
-                    self.events.put(ReceiveUpdate(origin="DeepCW LIVE", text=""))
+                    self.events.put(ReceiveUpdate(origin="DeepCW LIVE", event="ready"))
                 elif kind == "text":
                     text = str(payload.get("text", ""))[:2048]
                     if text:
-                        self.events.put(ReceiveUpdate(text=text, origin="DeepCW LIVE"))
+                        self.events.put(ReceiveUpdate(text=text, origin="DeepCW LIVE",
+                                                      event="text", audio_seconds=payload.get("audio_sec")))
+                elif kind == "flushed":
+                    self.events.put(ReceiveUpdate(origin="DeepCW LIVE", event="flushed"))
                 elif kind in ("fatal", "error"):
                     self.events.put(ReceiveUpdate(error="DeepCW: " + str(payload.get("detail", ""))[:200],
                                                   origin="DeepCW LIVE"))
