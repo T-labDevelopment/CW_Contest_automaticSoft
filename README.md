@@ -8,7 +8,7 @@
 - オペレーター承認付きのQSO状態機械（送受信のソフトウェア結線なし、手順のユニットテストのみ）。
 - 既存のALL JA/全市全郡ログ集計、JARL R2.1ドラフト、Excel確認用CSV。**既存コアは維持**。
 
-**v0.9.0追加：** 外部ロギング対象としてCTESTWIN / zLog令和版を選択可能にし、交信成立を手動確認したQSOを内部SQLiteへ保存した後、CTESTWIN公式TXTインポート形式（JST）またはzLog向けADIFインポート形式（UTC）の全件スナップショットへ原子的に出力。保存したログの手動再出力、外部出力失敗時の内部記録維持、既存設定ファイルとの互換性を追加。**外部アプリへのリアルタイム登録は未実装・未検証**。詳細は [`docs/EXTERNAL_CONTEST_LOGGING.md`](docs/EXTERNAL_CONTEST_LOGGING.md)。
+**v0.9.0追加：** 外部ロギング対象としてCTESTWIN / zLog令和版を選択可能にし、交信成立を手動確認したQSOを内部SQLiteへ保存した後、CTESTWIN公式TXTインポート形式（JST）またはzLog向けADIFインポート形式（UTC）の全件スナップショットへ原子的に出力。保存したログの手動再出力、外部出力失敗時の内部記録維持、既存設定ファイルとの互換性を追加。**外部アプリへのリアルタイム登録は未実装・未検証**。詳細は [`docs/EXTERNAL_CONTEST_LOGGING.md`](docs/EXTERNAL_CONTEST_LOGGING.md)。架空QSOの取り込み試験用に [`examples/ctestwin_import_demo.txt`](examples/ctestwin_import_demo.txt) と [`examples/zlog_import_demo.adi`](examples/zlog_import_demo.adi) を同梱。
 
 **v0.8.0追加：** 周波数・モード情報源をCI-Vと手動固定から選択できるようにし、アナログAF→PC録音入力、手動周波数の起動時再確認、バンド別交信済み局照合、USB KEY用COM設定を追加。USB KEY出力と自動RF送信は未実装・無効。詳細は [`docs/ANALOG_IO_IMPLEMENTATION_v0.8.0.md`](docs/ANALOG_IO_IMPLEMENTATION_v0.8.0.md)。
 
