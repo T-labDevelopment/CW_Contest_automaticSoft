@@ -1,4 +1,4 @@
-# JARL CW AutoContest Rev.A / v0.7.0 (ICOM USB/BT CI-V識別・Windows USB受信・ログ)
+# JARL CW AutoContest Rev.A / v0.9.0 (ICOM USB/BT・外部コンテストロガー連携)
 
 **IC-7300（初代）を第一基準機として維持し、ICOM USB/BT(SPP) CI-V対応機種の読取を追加したWindows CWコンテスト交信試作**。
 
@@ -7,6 +7,8 @@
 - USB Audio入力をPCM WAVに録音する機能（実機未検証）。単一局のCW音をWAVから復号する実験的デコーダー。
 - オペレーター承認付きのQSO状態機械（送受信のソフトウェア結線なし、手順のユニットテストのみ）。
 - 既存のALL JA/全市全郡ログ集計、JARL R2.1ドラフト、Excel確認用CSV。**既存コアは維持**。
+
+**v0.9.0追加：** 外部ロギング対象としてCTESTWIN / zLog令和版を選択可能にし、交信成立を手動確認したQSOを内部SQLiteへ保存した後、CTESTWIN公式TXTインポート形式（JST）またはzLog向けADIFインポート形式（UTC）の全件スナップショットへ原子的に出力。保存したログの手動再出力、外部出力失敗時の内部記録維持、既存設定ファイルとの互換性を追加。**外部アプリへのリアルタイム登録は未実装・未検証**。詳細は [`docs/EXTERNAL_CONTEST_LOGGING.md`](docs/EXTERNAL_CONTEST_LOGGING.md)。
 
 **v0.8.0追加：** 周波数・モード情報源をCI-Vと手動固定から選択できるようにし、アナログAF→PC録音入力、手動周波数の起動時再確認、バンド別交信済み局照合、USB KEY用COM設定を追加。USB KEY出力と自動RF送信は未実装・無効。詳細は [`docs/ANALOG_IO_IMPLEMENTATION_v0.8.0.md`](docs/ANALOG_IO_IMPLEMENTATION_v0.8.0.md)。
 
@@ -22,7 +24,7 @@
 
 **v0.3.2先行事例レビュー（設計のみ）**：DeepCW、DitStorm、Kvasha、zLog/cwListener、Morse Runner、CWSDを調査。自動交信とマクロ操作の差を明示し、自局宛て判定・選局固定・未確定番号送信拒否・帯域占有時のCQ抑制を要求事項に追加。詳細は[`docs/PRECEDENTS_AUTOMATED_CW_2026-11-05.md`](docs/PRECEDENTS_AUTOMATED_CW_2026-11-05.md)。
 
-**未実装**：DeepCW連携とライブCW連動交信、多数局・QRM・QSBの確実な復号、完成QSOの自動ログ追記、zLogへのライブ同期、JARL提出サイトへの自動提出、実機USB接続とRF送出実証。JARLで自律ロボット局が参加可能かどうかも未確認。送信機能はデフォルト無効。
+**未実装**：外部ロガーへの直接リアルタイムQSO登録、DeepCW連携とライブCW連動交信、多数局・QRM・QSBの確実な復号、完成QSOの自動ログ追記、zLogへのライブ同期、JARL提出サイトへの自動提出、実機USB接続とRF送出実証。JARLで自律ロボット局が参加可能かどうかも未確認。送信機能はデフォルト無効。
 
 ## Windows画面の起動
 
