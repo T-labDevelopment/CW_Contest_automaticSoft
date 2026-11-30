@@ -2,7 +2,7 @@ name: Windows CW AutoContest Build
 
 on:
   push:
-    branches: ["work/build-v0.6.0"]
+    branches: ["work/build-v0.6.0", "work/usb-direct-pilot-v0.9.1"]
   pull_request:
     branches: ["main", "work/import-v0.5.0"]
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
           Write-Host "Standalone EXE verified: $($result.application)"
       - uses: actions/upload-artifact@v4
         with:
-          name: IC7300_CW_AutoContest_v0.6.0_Windows_x64
+          name: IC7300_CW_AutoContest_v0.9.1_Windows_x64
           path: dist/IC7300_CW_AutoContest.exe
           if-no-files-found: error
           retention-days: 30

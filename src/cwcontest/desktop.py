@@ -17,6 +17,7 @@ from .radio_monitor import RadioMonitor, RadioUpdate
 from .icom_models import MODELS, BY_NAME
 from .receive_monitor import AudioDecodeMonitor, CandidateTracker, ReceiveUpdate, decode_file
 from .candidate_selection import evaluate_candidates
+from .usb_pilot import usb_pilot_settings, usb_pilot_models, is_usb_pilot_settings
 
 CONTEST_LABELS = {"ALL_JA": "ALL JA", "ACAG": "全市全郡"}
 LABEL_TO_CONTEST = {v: k for k, v in CONTEST_LABELS.items()}
@@ -63,6 +64,7 @@ class DesktopApp:
         self.external_logger_var = tk.StringVar(value="NONE")
         self.external_log_var = tk.StringVar(value="外部ロギング: 未設定（内部SQLiteへ記録）")
         self.radio_ident_var = tk.StringVar(value="無線機未確認（送信禁止）")
+        self.usb_pilot_var = tk.StringVar(value="USB直結パイロット：IC-7300を基準（送信無効）")
         self.verified_radio_model: str | None = None
         self.start_var = tk.StringVar()
         self.end_var = tk.StringVar()
@@ -105,6 +107,7 @@ class DesktopApp:
         self._show_export_status()
         self._update_transport_buttons()
         self._update_source_controls()
+        self._update_usb_pilot_status()
         # A manual frequency is only valid after an explicit click this session.
         for variable in (self.manual_frequency_var, self.manual_mode_var, self.band_var):
             variable.trace_add("write", self._invalidate_manual_on_edit)
@@ -153,6 +156,12 @@ class DesktopApp:
         self.root.bind("<Button-5>", lambda _e: self.form_canvas.yview_scroll(1, "units"))
         ttk.Label(wrapper, text="ICOM / CWコンテスト", font=("Yu Gothic UI" if os.name == "nt" else "TkDefaultFont", 15, "bold")).pack(anchor="w")
         ttk.Label(wrapper, text="自局設定（設定値は次回起動時も保持）").pack(anchor="w", pady=(3, 10))
+        pilot = ttk.LabelFrame(wrapper, text="USB直結パイロット（ハードウェア開発は保留）", padding=9)
+        pilot.pack(fill="x", pady=(0, 10))
+        ttk.Button(pilot, text="USB直結設定を適用", command=self._apply_usb_pilot).pack(anchor="w")
+        ttk.Label(pilot, textvariable=self.usb_pilot_var, wraplength=560).pack(anchor="w", pady=(5, 0))
+        ttk.Label(pilot, text="USB Audio + USB CI-V + CW 17h（送信タイミングは無線機内蔵キーヤー）。実機RF送信は未検証・無効。",
+                  foreground="#505c6b", wraplength=560).pack(anchor="w", pady=(3, 0))
         form = ttk.LabelFrame(wrapper, text="送信局・コンテスト情報", padding=12)
         form.pack(fill="x")
         form.columnconfigure(1, weight=1)
@@ -280,6 +289,47 @@ class DesktopApp:
         if not self._closing and event.delta:
             self.form_canvas.yview_scroll(-int(event.delta / 120) or (-1 if event.delta > 0 else 1), "units")
 
+    def _update_usb_pilot_status(self):
+        """Only configuration verified here; hardware identification is separate."""
+        try:
+            selected = self._read_form()
+        except (ValueError, LogValidationError):
+            # Callsign/contest might not be filled in yet.
+            model = self.radio_model_var.get()
+            pilot_config = (model in usb_pilot_models() and
+                            self.civ_transport_var.get() == "USB" and
+                            self.radio_state_source_var.get() == "CIV" and
+                            self.audio_source_var.get() == "USB_AUDIO" and
+                            self.keying_source_var.get() == "CIV" and
+                            not self.keying_port_var.get().strip())
+        else:
+            pilot_config = is_usb_pilot_settings(selected)
+        self.usb_pilot_var.set("USB直結パイロット：設定対象（RF送信は禁止）" if pilot_config else
+                               "USB直結パイロット：未適用／別接続方式（必要なら適用ボタンを押してください）")
+
+    def _apply_usb_pilot(self):
+        """Switch to one USB cable without touching a CI-V TX command."""
+        selected = self.radio_model_var.get()
+        if selected not in usb_pilot_models():
+            messagebox.showerror("USB直結パイロット",
+                                 f"{selected}のUSB CI-V・Audio・CW 17h対応を確認できません。",
+                                 parent=self.root)
+            return
+        self._stop_rx()
+        self._disconnect_radio()  # clear stale band, ID, and candidates
+        self.radio_model_var.set(selected)
+        self.civ_transport_var.set("USB")
+        self.radio_state_source_var.set("CIV")
+        self.audio_source_var.set("USB_AUDIO")
+        self.keying_source_var.set("CIV")
+        self.keying_port_var.set("")
+        self.manual_frequency_var.set("")
+        self.manual_mode_var.set("CW")
+        self._update_transport_buttons()
+        self._update_source_controls()
+        self._update_usb_pilot_status()
+        self.notice_var.set("USB直結設定を適用しました。設定保存→無線機確認→USB受信開始の順で検証。RF送信は禁止。")
+
     def _update_transport_buttons(self):
         model = BY_NAME.get(self.radio_model_var.get())
         supports_bt = bool(model and model.bluetooth_spp_civ and self.radio_state_source_var.get() == "CIV")
@@ -290,6 +340,7 @@ class DesktopApp:
     def _on_radio_model_change(self, _event=None):
         self._disconnect_radio()
         self._update_transport_buttons()
+        self._update_usb_pilot_status()
         profile = BY_NAME.get(self.radio_model_var.get())
         self.radio_ident_var.set(f"{profile.name if profile else '不明'}：未確認（識別コードを取得してください）")
         self.notice_var.set("機種変更：設定を保存後、無線機確認でCI-V 19 00を実行してください。")
@@ -329,6 +380,7 @@ class DesktopApp:
             self.radio_model_var.set("IC-7300")
         self._update_transport_buttons()
         self._update_source_controls()
+        self._update_usb_pilot_status()
 
     def _confirm_manual_frequency(self):
         try:
@@ -568,6 +620,7 @@ class DesktopApp:
             self._show_export_status()
         self._update_transport_buttons()
         self._update_source_controls()
+        self._update_usb_pilot_status()
         self.audio_tone_var.set(str(value.cw_tone_hz))
         self._update_worked_status()
         self.notice_var.set(f"設定保存済み: {value.station_callsign} / {value.sent_nr} ・送信禁止")
