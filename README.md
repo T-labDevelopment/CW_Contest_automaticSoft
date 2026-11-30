@@ -1,4 +1,4 @@
-# JARL CW AutoContest Rev.A / v0.9.0 (ICOM USB/BT・外部コンテストロガー連携)
+# JARL CW AutoContest Rev.A / v0.9.1 (USB直結パイロット優先)
 
 **IC-7300（初代）を第一基準機として維持し、ICOM USB/BT(SPP) CI-V対応機種の読取を追加したWindows CWコンテスト交信試作**。
 
@@ -7,6 +7,8 @@
 - USB Audio入力をPCM WAVに録音する機能（実機未検証）。単一局のCW音をWAVから復号する実験的デコーダー。
 - オペレーター承認付きのQSO状態機械（送受信のソフトウェア結線なし、手順のユニットテストのみ）。
 - 既存のALL JA/全市全郡ログ集計、JARL R2.1ドラフト、Excel確認用CSV。**既存コアは維持**。
+
+**v0.9.1変更：** USB直結パイロットを最優先とし、外部ハードウェアの設計を保留。GUIに「USB直結設定を適用」を追加して USB CI-V・USB Audio・CI-V 17h を選択する。公式資料上17h未確認の機種では設定適用を拒否。接続/送信は実行せず、引き続きRF送信禁止。現時点ではソフトウェア設定/受信試作であり、**パイロット版の自動交信は未完成**。詳細は [`docs/USB_DIRECT_PILOT_v0.9.1.md`](docs/USB_DIRECT_PILOT_v0.9.1.md)。
 
 **v0.9.0追加：** 外部ロギング対象としてCTESTWIN / zLog令和版を選択可能にし、交信成立を手動確認したQSOを内部SQLiteへ保存した後、CTESTWIN公式TXTインポート形式（JST）またはzLog向けADIFインポート形式（UTC）の全件スナップショットへ原子的に出力。保存したログの手動再出力、外部出力失敗時の内部記録維持、既存設定ファイルとの互換性を追加。**外部アプリへのリアルタイム登録は未実装・未検証**。詳細は [`docs/EXTERNAL_CONTEST_LOGGING.md`](docs/EXTERNAL_CONTEST_LOGGING.md)。架空QSOの取り込み試験用に [`examples/ctestwin_import_demo.txt`](examples/ctestwin_import_demo.txt) と [`examples/zlog_import_demo.adi`](examples/zlog_import_demo.adi) を同梱。
 
