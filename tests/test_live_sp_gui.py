@@ -101,3 +101,37 @@ class LiveSPGuiTests(unittest.TestCase):
         self.assertTrue(self.app.deepcw_python_var.get().endswith('python.exe'))
 
 if __name__=='__main__':unittest.main()
+
+class LiveSPTraceGuiTests(LiveSPGuiTests):
+    def test_deepcw_gui_writes_persistent_diagnostics(self):
+        with patch('cwcontest.desktop.AudioDecodeMonitor', FakeRx), patch('cwcontest.desktop.DeepCWLiveClient', FakeLive):
+            self.app._start_deepcw_live()
+            self.assertIsNotNone(self.app.rx_trace)
+            log_path = self.app.rx_trace.path
+            self.app.rx_events.put(ReceiveUpdate(origin='DeepCW LIVE', event='ready'))
+            self.app.rx_events.put(ReceiveUpdate('CQ TEST DE JA2BBB K ',origin='DeepCW LIVE', event='text', audio_seconds=2.0))
+            self.app._poll_rx_events()
+            self.app._simulate_sp_tx()
+            self.app._stop_deepcw_live()
+            rows = [json.loads(x) for x in log_path.read_text(encoding='utf-8').splitlines()]
+            names = [x['event'] for x in rows]
+            self.assertIn('rx_text', names)
+            self.assertIn('sp_transition', names)
+            self.assertIn('simulated_tx_button', names)
+            self.assertEqual(names[-1], 'session_end')
+            self.assertFalse((Path(self.tmp.name)/'logs').exists())
+
+    def test_wav_replay_gui_runs_without_radio(self):
+        def fake_replay(wav, cfg, call, nr, band, output, operator_actions):
+            self.assertEqual(call, "JA1AAA")
+            self.assertEqual(band, "7")
+            self.assertEqual(operator_actions, (1.0, 2.0))
+            return {"state":"READY_TO_CALL", "selected_calls":1,"pickups":0,
+                    "errors":0,"trace":str(output)}
+        self.app.replay_times_var.set("1, 2")
+        with patch('cwcontest.desktop.filedialog.askopenfilename', return_value=str(Path(self.tmp.name)/'rx.wav')), \
+             patch('cwcontest.desktop.replay_sp_wav', fake_replay):
+            self.app._start_sp_wav_replay()
+            self.app.replay_thread.join(2)
+            self.app._poll_replay_results()
+            self.assertIn("CQ候補=1", self.app.diagnostics_var.get())

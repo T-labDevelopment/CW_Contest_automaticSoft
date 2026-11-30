@@ -24,6 +24,8 @@ class ReceiveUpdate:
     wpm: float | None = None
     error: str = ""
     origin: str = "PC入力"
+    event: str = ""
+    audio_seconds: float | None = None
 
 
 # These are hints, not certainty estimates. Avoid numbers-only, CQ and TEST.

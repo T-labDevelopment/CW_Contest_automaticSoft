@@ -28,6 +28,8 @@ for line in sys.stdin:
  x=json.loads(line)
  if x.get("reset"):
   print(json.dumps({"kind":"reset"}),flush=True)
+ elif x.get("flush"):
+  print(json.dumps({"kind":"flushed"}),flush=True)
  elif x.get("pcm16_b64"):
   print(json.dumps({"kind":"text","text":"CQ TEST DE JA2BBB K "}),flush=True)
 ''', encoding="utf-8")
@@ -58,6 +60,25 @@ for line in sys.stdin:
             if e.text:
                 break
         self.assertTrue(any(e.origin=="DeepCW LIVE" and "JA2BBB" in e.text for e in seen), seen)
+
+    def test_flush_receives_completion_marker(self):
+        events = Queue()
+        client = DeepCWLiveClient(self.cfg, events)
+        self.addCleanup(client.stop)
+        client.start()
+        client.feed_pcm(b"\x00\x00" * 1024)
+        client.finish_input()
+        seen = []
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                event = events.get(timeout=0.1)
+            except Empty:
+                continue
+            seen.append(event)
+            if event.event == "flushed":
+                break
+        self.assertTrue(any(event.event == "flushed" for event in seen), seen)
 
     def test_invalid_pcm_cannot_be_submitted(self):
         client=DeepCWLiveClient(self.cfg,Queue())

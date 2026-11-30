@@ -83,6 +83,15 @@ def main() -> int:
                 next_step = 2 * rate
                 emit(kind="reset")
                 continue
+            if item.get("flush"):
+                # Finalize the last partial second and acknowledge that all
+                # previously queued blocks were consumed in this same process.
+                if audio_size >= int(metadata.get("fft_length", 256)) and hasattr(decoder, "finalize"):
+                    tail = decoder.finalize(audio[:audio_size])
+                    if tail:
+                        emit(kind="text", text=tail, audio_sec=round(audio_size / rate, 3))
+                emit(kind="flushed", audio_sec=round(audio_size / rate, 3))
+                continue
             raw = base64.b64decode(item["pcm16_b64"], validate=True)
             if len(raw) % 2 or len(raw) > 65536:
                 raise ValueError("Invalid PCM payload")
@@ -93,7 +102,7 @@ def main() -> int:
             while audio_size >= next_step:
                 fragment = decoder.step(audio[:next_step], next_step)
                 if fragment:
-                    emit(kind="text", text=fragment)
+                    emit(kind="text", text=fragment, audio_sec=round(next_step / rate, 3))
                 next_step += rate
             # Preserve the ONNX session, rotate the decoder transcript every 2 min.
             # The input window has no unlimited growth in an unattended run.
