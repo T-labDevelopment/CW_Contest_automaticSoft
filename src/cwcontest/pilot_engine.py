@@ -17,6 +17,8 @@ from .desktop_data import DesktopSettings, DesktopStorage
 from .qso_session import Session
 from .receive_monitor import CandidateTracker
 from .usb_pilot import is_usb_pilot_settings
+from .s_and_p import SPSession, SPState
+from .qso_session import QSOStateError
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ def simulate_qso(settings: DesktopSettings, storage: DesktopStorage, *,
     contest window so the operator can rehearse outside contest hours.
     """
     settings = settings.checked()
+    if settings.operation_mode != "RUN":
+        raise PilotRejected("RUNモードを選択してください")
     if not is_usb_pilot_settings(settings):
         raise PilotRejected("USB直結パイロット設定を選択してください")
     if settings.contest_window is None:
@@ -104,3 +108,77 @@ def simulate_qso(settings: DesktopSettings, storage: DesktopStorage, *,
     preview = session.commit(when_jst=now, operator_confirmed=True)
     trace.append(PilotTrace("STOP", "模擬QSO終了。SQLite・CSV・外部ロガーへの書き込みなし"))
     return PilotResult(selected, current, preview, tuple(trace), now)
+
+
+@dataclass(frozen=True)
+class SPPilotResult:
+    """Offline S&P rehearsal result. Incomplete sessions have no preview QSO."""
+    selected_callsign: str
+    radio: RadioState
+    preview_qso: QSO | None
+    trace: tuple[PilotTrace, ...]
+    status: str
+    simulated_time_jst: datetime
+
+
+def simulate_sp_qso(settings: DesktopSettings, storage: DesktopStorage, *,
+                    decoded_cq: str, decoded_pickup: str,
+                    decoded_exchange: str, decoded_completion: str,
+                    radio: RadioState | None = None,
+                    at_jst: datetime | None = None) -> SPPilotResult:
+    """Call a known CQ station; advance only if *our exact call* was received.
+
+    No real radio connection, file export, or log commit occurs. Missing/misdirected
+    pickup and missing TU return a pending status, not a fabricated QSO.
+    """
+    settings = settings.checked()
+    if settings.operation_mode != "S_AND_P":
+        raise PilotRejected("S&Pモードを選択してください")
+    if not is_usb_pilot_settings(settings):
+        raise PilotRejected("USB直結パイロット設定を選択してください")
+    if settings.contest_window is None:
+        raise PilotRejected("模擬QSOにはコンテスト期間を設定してください")
+    start, end = settings.contest_window
+    now = at_jst if at_jst is not None else start + min(timedelta(minutes=1), (end-start)/2)
+    if now.tzinfo is None or now.utcoffset() != JST.utcoffset(None) or not start <= now < end:
+        raise PilotRejected("模擬時刻がコンテスト開催期間外です")
+    current = radio or simulation_radio_for_band(settings.band)
+    if not current.eligible_for(settings.contest_id, include_vhf_uhf=True):
+        raise PilotRejected("CWモード・コンテスト帯域に適合しません")
+
+    session = SPSession(settings.station_callsign, settings.sent_nr, current.band)
+    try:
+        target = session.hear_cq(decoded_cq)
+    except QSOStateError as exc:
+        raise PilotRejected(str(exc)) from exc
+    decisions = evaluate_candidates(storage, settings, current, [target], now_jst=now)
+    if not decisions or not decisions[0].eligible:
+        raise PilotRejected(f"CQ局{target}は交信対象外: {decisions[0].reason if decisions else '判定不能'}")
+
+    trace = [PilotTrace("CHECK", f"模擬周波数 {current.frequency_label} / {current.mode}（送信なし）"),
+             PilotTrace("RX_SIM", decoded_cq.upper().strip()),
+             PilotTrace("CHECK", f"CQ局{target}を選択: {decisions[0].reason}"),
+             PilotTrace("TX_PLAN", session.call_station()),
+             PilotTrace("RX_SIM", decoded_pickup.upper().strip() or "（応答なし）")]
+
+    def pending(status: str, detail: str) -> SPPilotResult:
+        trace.append(PilotTrace("STOP", detail + "。ログなし・送信なし"))
+        return SPPilotResult(target, current, None, tuple(trace), status, now)
+
+    if not session.hear_pickup(decoded_pickup):
+        return pending("WAIT_PICKUP", "自局コールの指定応答を確認できず待機")
+    trace.append(PilotTrace("CHECK", f"自局{settings.station_callsign}が指定されたことを確認"))
+    trace.append(PilotTrace("RX_SIM", decoded_exchange.upper().strip() or "（ナンバー未受信）"))
+    try:
+        session.hear_exchange(decoded_exchange)
+    except QSOStateError:
+        return pending("WAIT_EXCHANGE", "相手局の交換ナンバーが未確定。NR?等の再送が必要")
+    if not _exchange_valid(settings.contest_id, session.their_exchange):
+        return pending("WAIT_EXCHANGE", "大会別の交換ナンバー形式に不適合")
+    trace.append(PilotTrace("TX_PLAN", session.send_my_exchange()))
+    trace.append(PilotTrace("RX_SIM", decoded_completion.upper().strip() or "（終了承認なし）"))
+    if not session.hear_completion(decoded_completion):
+        return pending("WAIT_TU", "相手局の完了承認を確認できず保留")
+    preview = session.preview_qso(when_jst=now, operator_confirmed=True)
+    trace.append(PilotTrace("STOP", "S&P模擬QSO成立。SQLite・外部ログへの書き込みなし"))
+    return SPPilotResult(target, current, preview, tuple(trace), session.state.name, now)
