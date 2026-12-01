@@ -12,6 +12,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from .core import ALLOWED_BANDS, JST, LogValidationError, QSO
+from .contest_number import generate_sent_nr, DEFAULT_CW_RST, format_sent_exchange
 from .desktop_data import DesktopSettings, DesktopStorage, summarize_live_log, manual_radio_state, MANUAL_RADIO_MODEL, ExternalExportAfterCommit
 from .contest_radio import RadioState
 from .radio_monitor import RadioMonitor, RadioUpdate
@@ -89,10 +90,14 @@ class DesktopApp:
         self.call_var = tk.StringVar()
         self.contest_var = tk.StringVar(value=CONTEST_LABELS["ALL_JA"])
         self.nr_var = tk.StringVar()
+        self.place_code_var = tk.StringVar()
+        self.power_w_var = tk.StringVar()
+        self.area_override_var = tk.StringVar()
+        self.nr_generation_var = tk.StringVar(value="運用地・送信出力(W)を入力すると送信NRを自動生成します。")
         self.band_var = tk.StringVar(value="7")
         self.other_call_var = tk.StringVar()
         self.other_nr_var = tk.StringVar()
-        self.other_rst_var = tk.StringVar(value="599")
+        self.other_rst_var = tk.StringVar(value=DEFAULT_CW_RST)
         self._configure_root()
         self._create_settings_ui()
         self._load_deepcw_paths()
@@ -104,6 +109,9 @@ class DesktopApp:
                 self.call_var.set(loaded.station_callsign)
                 self.contest_var.set(CONTEST_LABELS[loaded.contest_id])
                 self.nr_var.set(loaded.sent_nr)
+                self.place_code_var.set(loaded.operation_place_code)
+                self.power_w_var.set(loaded.transmit_power_w)
+                self.area_override_var.set(loaded.all_ja_area_override)
                 self.band_var.set(loaded.band)
                 self.start_var.set(loaded.contest_start_jst)
                 self.end_var.set(loaded.contest_end_jst)
@@ -124,6 +132,10 @@ class DesktopApp:
         except LogValidationError as exc:
             messagebox.showwarning("設定読み込み", str(exc), parent=self.root)
         self._refresh_band_choices()
+        self._auto_update_nr()
+        for variable in (self.place_code_var, self.power_w_var, self.area_override_var,
+                         self.contest_var, self.band_var):
+            variable.trace_add("write", self._on_nr_inputs_changed)
         self._show_export_status()
         self._update_transport_buttons()
         self._update_source_controls()
@@ -195,20 +207,31 @@ class DesktopApp:
         form = ttk.LabelFrame(wrapper, text="送信局・コンテスト情報", padding=12)
         form.pack(fill="x")
         form.columnconfigure(1, weight=1)
-        for i, title in enumerate(("自局コールサイン", "コンテスト", "送信ナンバー", "手動バンド (MHz)",
-                                    "開催開始 (JST)", "開催終了 (JST)")):
-            ttk.Label(form, text=title).grid(row=i, column=0, sticky="w", padx=(0, 12), pady=6)
-        ttk.Entry(form, textvariable=self.call_var).grid(row=0, column=1, sticky="ew", pady=6)
+        for i, title in enumerate(("自局コールサイン", "コンテスト", "手動バンド (MHz)",
+                                    "運用地（JCC/JCG/区番号）", "送信出力（W）", "ALL JA地域番号（北海道等）",
+                                    "送信ナンバー（RST不要）", "開催開始 (JST)", "開催終了 (JST)")):
+            ttk.Label(form, text=title).grid(row=i, column=0, sticky="w", padx=(0, 12), pady=5)
+        ttk.Entry(form, textvariable=self.call_var).grid(row=0, column=1, sticky="ew", pady=5)
         self.contest_box = ttk.Combobox(form, textvariable=self.contest_var, state="readonly", values=list(LABEL_TO_CONTEST))
-        self.contest_box.grid(row=1, column=1, sticky="ew", pady=6)
+        self.contest_box.grid(row=1, column=1, sticky="ew", pady=5)
         self.contest_box.bind("<<ComboboxSelected>>", lambda event: self._refresh_band_choices())
-        ttk.Entry(form, textvariable=self.nr_var).grid(row=2, column=1, sticky="ew", pady=6)
         self.band_box = ttk.Combobox(form, textvariable=self.band_var, state="readonly")
-        self.band_box.grid(row=3, column=1, sticky="ew", pady=6)
-        ttk.Entry(form, textvariable=self.start_var).grid(row=4, column=1, sticky="ew", pady=6)
-        ttk.Entry(form, textvariable=self.end_var).grid(row=5, column=1, sticky="ew", pady=6)
-        ttk.Label(form, text="日時例：2026-04-25 21:00（空欄では自動除外を行いません）", foreground="#505c6b").grid(row=6, column=0, columnspan=2, sticky="w", pady=(5, 0))
-        ttk.Label(form, text="送信NR例：ALL JA=11M / 全市全郡=100116M（RST不要）", foreground="#505c6b").grid(row=7, column=0, columnspan=2, sticky="w", pady=(3, 0))
+        self.band_box.grid(row=2, column=1, sticky="ew", pady=5)
+        ttk.Entry(form, textvariable=self.place_code_var).grid(row=3, column=1, sticky="ew", pady=5)
+        ttk.Entry(form, textvariable=self.power_w_var).grid(row=4, column=1, sticky="ew", pady=5)
+        ttk.Entry(form, textvariable=self.area_override_var).grid(row=5, column=1, sticky="ew", pady=5)
+        self.nr_entry = ttk.Entry(form, textvariable=self.nr_var)
+        self.nr_entry.grid(row=6, column=1, sticky="ew", pady=5)
+        ttk.Entry(form, textvariable=self.start_var).grid(row=7, column=1, sticky="ew", pady=5)
+        ttk.Entry(form, textvariable=self.end_var).grid(row=8, column=1, sticky="ew", pady=5)
+        ttk.Label(form, text="送信RST：599（CW定型・固定。5NNは受信時の略記として認識）",
+                  foreground="#28633e").grid(row=12, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(form, textvariable=self.nr_generation_var, foreground="#505c6b", wraplength=530).grid(
+            row=9, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(form, text="運用地例: 平塚1104 / 三浦郡11007 / 横浜市金沢区110108。番号の実在・現存は未照合。",
+                  foreground="#505c6b", wraplength=550).grid(row=10, column=0, columnspan=2, sticky="w", pady=(3, 0))
+        ttk.Label(form, text="ALL JAは都府県・北海道地域番号、全市全郡は市郡区番号。出力は交信時の実際のW数。",
+                  foreground="#505c6b", wraplength=550).grid(row=11, column=0, columnspan=2, sticky="w", pady=(3, 0))
         radio_frame = ttk.LabelFrame(wrapper, text="ICOM CI-V 接続（無線機確認は19 00 / 送信禁止）", padding=9)
         radio_frame.pack(fill="x", pady=(12, 0))
         model_line = ttk.Frame(radio_frame)
@@ -850,6 +873,26 @@ class DesktopApp:
                 self.other_call_var.set(str(values[0]))
                 self.notice_var.set("復号候補を手動登録欄へ転記。交信成立・NRを確認してから登録してください。")
 
+    def _on_nr_inputs_changed(self, *_args):
+        self._auto_update_nr()
+
+    def _auto_update_nr(self):
+        """Preview + synchronize source-derived NR; clear stale values on bad inputs."""
+        place, power, override = (self.place_code_var.get().strip(), self.power_w_var.get().strip(),
+                                  self.area_override_var.get().strip())
+        if not (place or power or override):
+            self.nr_generation_var.set("手動送信NRを維持。運用地・出力(W)入力で自動生成します。")
+            return
+        try:
+            contest = LABEL_TO_CONTEST.get(self.contest_var.get(), "")
+            nr = generate_sent_nr(contest, self.band_var.get(), place, power, override)
+        except LogValidationError as exc:
+            self.nr_var.set("")
+            self.nr_generation_var.set(f"自動生成できません: {exc}")
+        else:
+            self.nr_var.set(nr)
+            self.nr_generation_var.set(f"自動生成NR: {nr} ／ 送信内容: {format_sent_exchange(nr)}")
+
     def _refresh_band_choices(self):
         contest_id = LABEL_TO_CONTEST.get(self.contest_var.get(), "ALL_JA")
         bands = sorted(ALLOWED_BANDS[contest_id], key=float)
@@ -869,7 +912,8 @@ class DesktopApp:
                                self.manual_frequency_var.get(), self.manual_mode_var.get(),
                                self.keying_source_var.get(), self.keying_port_var.get(),
                                self.external_logger_var.get(),
-                               self.operation_mode_var.get()).checked()
+                               self.operation_mode_var.get(), self.place_code_var.get(),
+                               self.power_w_var.get(), self.area_override_var.get()).checked()
 
     def _show_export_status(self, *, success: str | None = None, error: str | None = None):
         if error:
@@ -921,6 +965,9 @@ class DesktopApp:
         self.settings = value
         self.call_var.set(value.station_callsign)
         self.nr_var.set(value.sent_nr)
+        self.place_code_var.set(value.operation_place_code)
+        self.power_w_var.set(value.transmit_power_w)
+        self.area_override_var.set(value.all_ja_area_override)
         self.start_var.set(value.contest_start_jst)
         self.end_var.set(value.contest_end_jst)
         self.civ_var.set(value.civ_port)
@@ -1213,7 +1260,7 @@ class DesktopApp:
             qso = QSO(
                 time_jst=datetime.now(JST), band=actual_band,
                 mode="CW", callsign=self.other_call_var.get().strip().upper(),
-                sent_rst="599", sent_nr=self.settings.sent_nr,
+                sent_rst=DEFAULT_CW_RST, sent_nr=self.settings.sent_nr,
                 rcvd_rst=self.other_rst_var.get().strip(),
                 rcvd_nr=self.other_nr_var.get().strip().upper().replace(" ", ""),
                 completed=True,

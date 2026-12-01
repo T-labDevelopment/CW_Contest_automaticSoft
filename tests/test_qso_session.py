@@ -10,7 +10,7 @@ class TestQsoSession(unittest.TestCase):
         self.assertEqual(q.begin_cq(), 'CQ TEST JA1ABC JA1ABC')
         q.receive_call('JR1XYZ', raw='JR1XYZ', confidence=.93)
         self.assertEqual(q.state, State.APPROVE_CALL)
-        self.assertEqual(q.approve_call(), 'JR1XYZ 5NN 11M')
+        self.assertEqual(q.approve_call(), 'JR1XYZ 599 11M')
         q.receive_exchange('5NN 10M', confidence=.88)
         self.assertEqual(q.approve_exchange(), 'TU')
         with self.assertRaises(QSOStateError):

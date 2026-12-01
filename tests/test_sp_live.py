@@ -29,7 +29,7 @@ class LiveSPTests(unittest.TestCase):
         self.assertEqual(self.sp.observe("JA1A").state, "WAIT_PICKUP")
         self.assertEqual(self.sp.observe("AA 5NN").state, "WAIT_EXCHANGE")
         self.assertEqual(self.sp.observe(" 10M").state, "READY_TO_SEND_EXCHANGE")
-        self.assertEqual(self.sp.simulate_tx_step().tx_preview, "5NN 11M")
+        self.assertEqual(self.sp.simulate_tx_step().tx_preview, "599 11M")
         self.assertEqual(self.sp.observe("T").state, "WAIT_TU")
         self.assertEqual(self.sp.observe("U ").state, "READY_TO_LOG")
         self.assertFalse((self.storage.base_dir / "logs").exists())
