@@ -260,6 +260,7 @@ class DesktopApp:
         self.radio_connect_button = ttk.Button(line, text="無線機確認", command=self._connect_radio)
         self.radio_connect_button.pack(side="left")
         ttk.Button(line, text="切断", command=self._disconnect_radio).pack(side="left", padx=(8, 0))
+        ttk.Button(line, text="IC-705受信実機検証", command=self._open_ic705_receive_pilot).pack(side="left", padx=(9, 0))
         ttk.Label(radio_frame, textvariable=self.radio_ident_var).pack(anchor="w", pady=(7, 2))
         ttk.Label(radio_frame, textvariable=self.radio_var).pack(anchor="w", pady=(2, 3))
         ttk.Label(radio_frame, textvariable=self.worked_var).pack(anchor="w")
@@ -803,6 +804,8 @@ class DesktopApp:
         try:
             while True:
                 result = self.rx_events.get_nowait()
+                if result.event == "audio_level":
+                    continue  # Continuous level telemetry belongs in the IC-705 pilot window.
                 if result.error:
                     if self.rx_trace is not None:
                         self.rx_trace.record("decoder_error" if result.origin == "DeepCW LIVE" else "audio_error",
@@ -1008,6 +1011,11 @@ class DesktopApp:
             self._update_source_controls()
             self._log_stamp = None
             self._refresh_log(force=True)
+
+    def _open_ic705_receive_pilot(self):
+        """Independent RX-only validation; no station/contest setup required."""
+        from .ic705_pilot_gui import IC705ReceivePilotWindow
+        return IC705ReceivePilotWindow(self.root, self.storage)
 
     def _connect_radio(self):
         try:

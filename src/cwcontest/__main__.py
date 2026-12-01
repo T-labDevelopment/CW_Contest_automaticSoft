@@ -10,6 +10,15 @@ def main() -> int:
         from .desktop import main as launch_desktop
         launch_desktop()
         return 0
+    if len(sys.argv) > 1 and sys.argv[1] == "ic705-pilot":
+        import tkinter as tk
+        from .ic705_pilot_gui import IC705ReceivePilotWindow
+        root = tk.Tk()
+        root.withdraw()
+        pilot = IC705ReceivePilotWindow(root)
+        root.wait_window(pilot.window)
+        root.destroy()
+        return 0
     if len(sys.argv) > 1 and sys.argv[1] == "decode-deepcw":
         from .deepcw_bridge import DeepCWConfig, DeepCWUnavailable, decode_wav_deepcw
         p = argparse.ArgumentParser(description="DeepCW WAV offline test (requires separately installed DeepCW)")

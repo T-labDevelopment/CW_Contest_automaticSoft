@@ -1,4 +1,21 @@
-# JARL CW AutoContest Rev.A / v0.14.0 (USB直結・RUN / S&P模擬QSO)
+# JARL CW AutoContest Rev.A / v0.15.0 (USB直結・RUN / S&P模擬QSO)
+
+## v0.15.0: IC-705 USB受信・CW復号の実機検証
+
+IC-705のUSB Audio/CIVを使って、無線機の周波数・モード・Sメーター・CWピッチ・キーイング速度・相対RF設定・BK-IN・TX状態を**読み取りのみで**確認し、単一トーンCW復号、WAV録音、JSONL診断ログの保存を行います。コンテスト設定・自局コールサイン入力は不要です。
+
+- 通常GUIの「**IC-705受信実機検証**」ボタンで専用画面を開く
+- Pythonソース版：`powershell -File .\\scripts\\run_from_source_windows.ps1 -IC705Pilot`
+- Windows onedir EXE：`ICOM_CW_AutoContest.exe --ic705-receive` でも直接起動可能
+- Windows 11用ICOM公式USBドライバーv1.91（2026-11-27公開）が現行
+- USB CI-Vは **IC-705 Serial Port A (CI-V)**、初期アドレス **A4h**。USB録音デバイスは別指定
+- 16kHzが開けない音声デバイスには48kHz受信→16kHz FIR変換で対応
+- 受信結果：`%LOCALAPPDATA%\\JARL_CW_AutoContest\\ic705_receive\\`
+- 開発用途の自己署名スクリプト：`scripts/sign_local_development_windows.ps1`（**公開CA証明書ではなく、Apex OneやSmartScreenの回避保証なし**）
+- **実機IC-705の受信・DeepCW実モデル・Apex One評価・Windows新ビルドは、成功を確認するまで未検証扱い**。実機RF送信禁止
+
+[IC-705の接続・検証手順](docs/IC705_RECEIVE_PILOT_v0.15.0.md)を参照してください。既存のRUN/S&P模擬QSOとライセンス・SignPath申請準備は継承しています。
+
 
 ## Code signing policy（無料コード署名の申請準備中）
 
