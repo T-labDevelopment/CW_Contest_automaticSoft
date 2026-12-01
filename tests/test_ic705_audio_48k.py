@@ -7,6 +7,7 @@ import wave
 
 from cwcontest.audio_usb import DecimatePCM48To16, convert_wav_48k_to_16k
 from cwcontest.audio_cw import decode_wav
+from cwcontest.receive_monitor import pcm_level_dbfs
 
 
 class ResampleTests(unittest.TestCase):
@@ -42,6 +43,12 @@ class ResampleTests(unittest.TestCase):
                 self.assertEqual(w.getframerate(), 16000)
                 self.assertEqual(w.getnframes(), 8000)
                 self.assertEqual(w.getnchannels(), 1)
+
+    def test_audio_level_indicator(self):
+        self.assertEqual(pcm_level_dbfs(array('h')), -120.0)
+        self.assertEqual(pcm_level_dbfs(array('h', [0] * 100)), -120.0)
+        dbfs = pcm_level_dbfs(array('h', [16384, -16384] * 40))
+        self.assertAlmostEqual(dbfs, -6.0, delta=0.1)
 
     def test_invalid_odd_bytes_fail(self):
         with self.assertRaises(ValueError):
