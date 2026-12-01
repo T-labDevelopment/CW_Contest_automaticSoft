@@ -2,12 +2,12 @@
 
 ## Code signing policy（無料コード署名の申請準備中）
 
-現行のWindows配布物は**未署名**です。SignPath Foundationへの無料申請を準備していますが、承認・発行・実署名はまだ行われていません。
+現行のWindows配布物は**未署名**です。プロジェクト本体のMITライセンスを明示しましたが、SignPath Foundationへの無料申請は準備段階であり、承認・発行・実署名はまだ行われていません。
 
 - [Code signing policy / コード署名ポリシー](docs/CODE_SIGNING_POLICY.md)（草案）
 - [SignPath Foundation申請チェックリスト](docs/SIGNPATH_FOUNDATION_APPLICATION_CHECKLIST_2026-12-01.md)（不足事項・申請文案）
 - [SignPath Foundation申請ページ](https://signpath.org/apply)
-- OSI承認ライセンスは未決定です。権利者の明示許諾なしに`LICENSE`を追加しません。
+- **ライセンス：MIT（Copyright (c) 2026 T-labDevelopment）**。ルートの[LICENSE](LICENSE)に正式条文を掲載。第三者ライブラリやモデルは各配布元のライセンスに従います。
 - SignPath署名が実施されても、SmartScreenやApex Oneによる警告が確実に消えるとは限りません。
 
 
