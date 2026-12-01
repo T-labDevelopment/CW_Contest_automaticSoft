@@ -316,6 +316,10 @@ class IC705ReceivePilotWindow:
         try:
             while True:
                 item = self.audio_events.get_nowait()
+                if item.event == "audio_level" and item.level_dbfs is not None:
+                    self.audio_info.set(f"USB音声レベル {item.level_dbfs:.1f} dBFS / 単一トーンCW復号中（送信なし）")
+                    self._record("audio_level", dbfs=item.level_dbfs)
+                    continue
                 if item.error:
                     self._append("音声: " + item.error)
                     self._record("audio_error", detail=item.error)
