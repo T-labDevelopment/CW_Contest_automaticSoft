@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from array import array
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import re
 import sys
@@ -27,6 +28,7 @@ class ReceiveUpdate:
     origin: str = "PC入力"
     event: str = ""
     audio_seconds: float | None = None
+    level_dbfs: float | None = None
 
 
 # These are hints, not certainty estimates. Avoid numbers-only, CQ and TEST.
@@ -69,6 +71,14 @@ class CandidateTracker:
 def decode_file(path: str | Path, tone_hz: int) -> ReceiveUpdate:
     result = decode_wav(str(path), tone_hz)
     return ReceiveUpdate(result.text, result.estimated_wpm, origin="WAV")
+
+
+def pcm_level_dbfs(samples: array) -> float:
+    """Approximate RMS input level relative to 16-bit full scale."""
+    if not samples:
+        return -120.0
+    mean_sq = sum((sample / 32768.0)**2 for sample in samples) / len(samples)
+    return round(max(-120.0, 10.0 * math.log10(max(mean_sq, 1e-12))), 1)
 
 
 def input_is_clipping(samples: array) -> bool:
@@ -116,6 +126,7 @@ class AudioDecodeMonitor:
             window = self.SAMPLE_RATE * self.WINDOW_SECONDS
             hop = self.SAMPLE_RATE * self.HOP_SECONDS
             buf = array("h")
+            level_frames = 0
             # Use raw input only; try 16 kHz first, 48 kHz if unsupported.
             # Both paths feed the decoder and optional DeepCW sink at 16 kHz.
             from contextlib import ExitStack
@@ -154,6 +165,10 @@ class AudioDecodeMonitor:
                         self.events.put(ReceiveUpdate(error="音声入力クリッピング：入力レベルを下げてください（候補破棄）"))
                         buf = array("h")
                         continue
+                    level_frames += len(chunk)
+                    if level_frames >= self.SAMPLE_RATE:
+                        level_frames %= self.SAMPLE_RATE
+                        self.events.put(ReceiveUpdate(event="audio_level", level_dbfs=pcm_level_dbfs(chunk)))
                     # Non-blocking sink: DeepCW may lag but must never stall audio I/O.
                     if self.audio_sink is not None:
                         try:
