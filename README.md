@@ -6,6 +6,7 @@
 
 - [Code signing policy / コード署名ポリシー](docs/CODE_SIGNING_POLICY.md)（草案）
 - [SignPath Foundation申請チェックリスト](docs/SIGNPATH_FOUNDATION_APPLICATION_CHECKLIST_2026-12-01.md)（不足事項・申請文案）
+- [第三者ライセンス一次監査](docs/THIRD_PARTY_LICENSE_PRELIMINARY_AUDIT_2026-12-01.md)（パッケージ公開情報・配布ZIP照合は未完了）
 - [SignPath Foundation申請ページ](https://signpath.org/apply)
 - **ライセンス：MIT（Copyright (c) 2026 T-labDevelopment）**。ルートの[LICENSE](LICENSE)に正式条文を掲載。第三者ライブラリやモデルは各配布元のライセンスに従います。
 - SignPath署名が実施されても、SmartScreenやApex Oneによる警告が確実に消えるとは限りません。
