@@ -15,6 +15,7 @@ from threading import Event, Thread
 from typing import Callable
 
 from .audio_cw import decode_samples, decode_wav
+from .audio_usb import DecimatePCM48To16
 from .core import CALL_RE
 
 
@@ -115,9 +116,25 @@ class AudioDecodeMonitor:
             window = self.SAMPLE_RATE * self.WINDOW_SECONDS
             hop = self.SAMPLE_RATE * self.HOP_SECONDS
             buf = array("h")
-            # Use raw stream to avoid mandatory NumPy. This is never an output stream.
-            with sd.RawInputStream(samplerate=self.SAMPLE_RATE, device=self.device,
-                                   channels=1, dtype="int16", blocksize=2048) as stream:
+            # Use raw input only; try 16 kHz first, 48 kHz if unsupported.
+            # Both paths feed the decoder and optional DeepCW sink at 16 kHz.
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                try:
+                    stream = stack.enter_context(sd.RawInputStream(
+                        samplerate=self.SAMPLE_RATE, device=self.device,
+                        channels=1, dtype="int16", blocksize=2048))
+                    converter = None
+                except Exception as initial_error:
+                    try:
+                        stream = stack.enter_context(sd.RawInputStream(
+                            samplerate=48000, device=self.device,
+                            channels=1, dtype="int16", blocksize=2048))
+                    except Exception as fallback_error:
+                        raise RuntimeError(f"16kHz: {initial_error}; 48kHz: {fallback_error}") from fallback_error
+                    converter = DecimatePCM48To16()
+                    self.events.put(ReceiveUpdate(event="sample_rate_fallback",
+                        origin="PC入力", error="録音デバイスは16kHz非対応のため48kHz→16kHz FIR変換中"))
                 while not self.stop_event.is_set():
                     data, overflow = stream.read(2048)
                     if overflow:
@@ -127,6 +144,8 @@ class AudioDecodeMonitor:
                     if self.invalidate_event.is_set():
                         buf = array("h")
                         self.invalidate_event.clear()
+                    if converter is not None:
+                        data = converter.feed(data)
                     chunk = array("h")
                     chunk.frombytes(data)
                     if sys.byteorder != "little":
