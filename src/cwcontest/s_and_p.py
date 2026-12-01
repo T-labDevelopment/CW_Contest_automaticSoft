@@ -10,6 +10,7 @@ from enum import Enum, auto
 import re
 
 from .core import CALL_RE, JST, QSO
+from .contest_number import DEFAULT_CW_RST, format_sent_exchange
 from .ic7300 import CIVError, make_cw_text_frame
 from .receive_monitor import extract_callsigns
 from .qso_session import QSOStateError
@@ -117,7 +118,7 @@ class SPSession:
 
     def send_my_exchange(self) -> str:
         self._expect(SPState.READY_TO_SEND_EXCHANGE)
-        message = self._tx_plan(f"5NN {self.my_exchange}")
+        message = self._tx_plan(format_sent_exchange(self.my_exchange))
         self.state = SPState.WAIT_TU
         return message
 
@@ -139,7 +140,7 @@ class SPSession:
         if not operator_confirmed or when_jst.tzinfo is None or when_jst.utcoffset() != JST.utcoffset(None):
             raise QSOStateError("時刻・オペレーターの完了確認が必要です")
         qso = QSO(when_jst, self.band, "CW", self.their_call,
-                  "599", self.my_exchange, "599", self.their_exchange, True)
+                  DEFAULT_CW_RST, self.my_exchange, "599", self.their_exchange, True)
         self.state = SPState.COMPLETE
         return qso
 

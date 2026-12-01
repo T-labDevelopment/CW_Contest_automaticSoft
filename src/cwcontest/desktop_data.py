@@ -50,10 +50,25 @@ class DesktopSettings:
     keying_port: str = ""                    # external USB keyer port (not yet driven)
     external_logger: str = "NONE"             # NONE / CTESTWIN / ZLOG
     operation_mode: str = "RUN"               # RUN (CQ) / S_AND_P (CQ応答)
+    operation_place_code: str = ""             # JCC/JCG/ward number; optional for legacy configs
+    transmit_power_w: str = ""                # actual output in watts, not rig max power
+    all_ja_area_override: str = ""            # Hokkaido 101-114, remote Tokyo islands 48
 
     def checked(self) -> "DesktopSettings":
         call = self.station_callsign.strip().upper()
         nr = self.sent_nr.strip().upper().replace(" ", "")
+        place = self.operation_place_code.strip()
+        power_w = self.transmit_power_w.strip()
+        area_override = self.all_ja_area_override.strip()
+        if place or power_w or area_override:
+            if not place or not power_w:
+                raise LogValidationError("自動送信NRには運用地コードと送信出力(W)の両方が必要です。")
+            from .contest_number import generate_sent_nr
+            generated = generate_sent_nr(self.contest_id.strip().upper(), str(self.band).strip(),
+                                         place, power_w, area_override)
+            if nr and nr != generated:
+                raise LogValidationError(f"送信NRが運用地・出力からの生成値 {generated} と一致しません。")
+            nr = generated
         contest = self.contest_id.strip().upper()
         band = str(self.band).strip()
         if contest not in ALLOWED_BANDS:
@@ -121,7 +136,7 @@ class DesktopSettings:
                                self.audio_device, self.cw_tone_hz, self.radio_model,
                                self.civ_transport, self.civ_address_override.strip().upper(),
                                self.audio_source, self.radio_state_source,
-                               frequency, self.manual_cw_mode, self.keying_source, key_port, logger, self.operation_mode)
+                               frequency, self.manual_cw_mode, self.keying_source, key_port, logger, self.operation_mode, place, power_w, area_override)
 
     @property
     def contest_window(self) -> tuple[datetime, datetime] | None:
@@ -197,7 +212,8 @@ class DesktopStorage:
         accepted = mandatory | {"contest_start_jst", "contest_end_jst", "civ_port", "audio_device", "cw_tone_hz",
                                 "radio_model", "civ_transport", "civ_address_override", "audio_source",
                                 "radio_state_source", "manual_frequency_mhz", "manual_cw_mode",
-                                "keying_source", "keying_port", "external_logger", "operation_mode"}
+                                "keying_source", "keying_port", "external_logger", "operation_mode",
+                                "operation_place_code", "transmit_power_w", "all_ja_area_override"}
         if not isinstance(raw, dict) or not mandatory.issubset(raw) or not set(raw).issubset(accepted):
             raise LogValidationError("設定ファイルの項目が不正です。")
         return DesktopSettings(**raw).checked()

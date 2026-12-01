@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarl-cw-autocontest"
-version = "0.13.1"
+version = "0.14.0"
 description = "ICOM USB-direct CW contest pilot, offline QSO simulator, optional DeepCW stream receiver and fail-closed controls"
 requires-python = ">=3.11"
 dependencies = []

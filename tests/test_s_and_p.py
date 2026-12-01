@@ -34,7 +34,7 @@ class SPTests(unittest.TestCase):
         self.assertEqual(result.preview_qso.rcvd_nr, "10M")
         self.assertEqual(result.status, "COMPLETE")
         self.assertEqual([item.message for item in result.trace if item.direction=="TX_PLAN"],
-                         ["JA1AAA", "5NN 11M"])
+                         ["JA1AAA", "599 11M"])
         self.assertFalse(self.storage.log_path(self.settings).exists())
         self.assertFalse(self.storage.list_records(self.settings))
 
@@ -65,7 +65,7 @@ class SPTests(unittest.TestCase):
                 result = self.demo(decoded_exchange=reply)
                 self.assertEqual(result.status, "WAIT_EXCHANGE")
                 self.assertIsNone(result.preview_qso)
-                self.assertFalse(any(e.message == "5NN 11M" for e in result.trace))
+                self.assertFalse(any(e.message == "599 11M" for e in result.trace))
 
     def test_missing_tu_after_exchange_stays_pending(self):
         for reply in ("", "JR3DDD CQ", "CQ TEST", "JR3DDD TU"):

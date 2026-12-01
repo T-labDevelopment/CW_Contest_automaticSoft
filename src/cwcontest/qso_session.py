@@ -9,6 +9,7 @@ from enum import Enum, auto
 import re
 
 from .core import CALL_RE, JST, QSO
+from .contest_number import DEFAULT_CW_RST, format_sent_exchange
 from .ic7300 import CIVError, make_cw_text_frame
 
 
@@ -75,7 +76,7 @@ class Session:
 
     def approve_call(self) -> str:
         self._expected(State.APPROVE_CALL)
-        message = self._message(f'{self.their_call} 5NN {self.my_exchange}')
+        message = self._message(f'{self.their_call} {format_sent_exchange(self.my_exchange)}')
         self.state = State.WAIT_EXCHANGE
         return message
 
@@ -107,7 +108,7 @@ class Session:
         if not operator_confirmed or when_jst.tzinfo is None or when_jst.utcoffset() != JST.utcoffset(None):
             raise QSOStateError('operator confirmation and JST timestamp are required')
         qso = QSO(time_jst=when_jst, band=self.band, mode='CW',
-                  callsign=self.their_call, sent_rst='599', sent_nr=self.my_exchange,
+                  callsign=self.their_call, sent_rst=DEFAULT_CW_RST, sent_nr=self.my_exchange,
                   rcvd_rst='599', rcvd_nr=self.their_exchange, completed=True)
         self.state = State.COMPLETE
         return qso
