@@ -10,7 +10,7 @@
 | SignPathの要求 | 状態 | 根拠／次の処理 |
 |---|---|---|
 | 公開ソースリポジトリ | 確認済 | GitHub public、所有者 T-labDevelopment |
-| OSI承認OSSライセンス | **未達** | `LICENSE` なし。権利者がMIT/Apache-2.0等を明示選択するまで追加しない |
+| プロジェクト本体のOSI承認OSSライセンス | **完了（作業ブランチ）** | 権利者がMITを許諾し、ルート `LICENSE` と `pyproject.toml` にMITを明記。正式申請前に申請用公開ブランチへ反映すること |
 | すべての同梱物のライセンス適合 | **未検証** | Python/PyInstaller/sounddevice/PortAudio等の同梱ファイル監査と第三者NOTICEを用意 |
 | マルウェア/PUPなし | **未検証** | コード審査と実ファイル検証が必要。Trend Micro Apex Oneの先行検出も調査対象 |
 | 継続保守中 | リポジトリの開発履歴あり | 安定リリースと保守窓口の公開が必要 |
@@ -29,7 +29,7 @@
 - **Repository URL:** https://github.com/T-labDevelopment/CW_Contest_automaticSoft
 - **Release/download URL:** https://github.com/T-labDevelopment/CW_Contest_automaticSoft/releases (正式版未確認)
 - **Code signing policy:** https://github.com/T-labDevelopment/CW_Contest_automaticSoft/blob/work/signpath-foundation-application-prep/docs/CODE_SIGNING_POLICY.md (申請提出には承認後に公開ブランチへ反映する必要がある)
-- **License:** 未定（明示選択とルート `LICENSE` 追加が必要）
+- **License:** MIT（2026 T-labDevelopment、ルート `LICENSE` を登録済み／第三者依存物は別途監査）
 - **Maintainer/Owner:** https://github.com/T-labDevelopment
 - **Contact email:** 申請者が入力。GitHubの文書に個人メールを書き込む必要なし
 - **Source archive/reproducibility:** タグ付きGit SHA、Windows GitHub Actionsのビルドとテストを対応づける
@@ -41,7 +41,7 @@
 
 ## 申請前に行う作業順序
 
-1. **権利者がOSSライセンスを選択し、公開・改変・再配布の許諾に同意**。書類草案だけでは適用しない。
+1. **完了（作業ブランチ）:** 権利者の明示許諾に基づきMITを適用し、ルート `LICENSE` と `pyproject.toml` に記載。申請前にはレビューを経て公開基準ブランチ・タグへの反映を確認。
 2. 使用するライブラリ、音声処理エンジン、同梱DLL、モデルのライセンスと正規配布元、Python/PyInstallerの制約を確定してNOTICE/SBOMを用意。
 3. GitHub権限・MFA・Authors/Reviewers/Approversと署名用承認手順を確認して公開ポリシーを確定。
 4. GitHub Actionsの成果物をオープンなリリースタグにひも付け、リリースノート・SHA-256・未署名である旨を掲載。現行のWindows検証配布がApex Oneで検出される場合は検出名とハッシュで正規に調査。
@@ -54,7 +54,7 @@
 
 - `sign_windows_release.ps1` は**自前のCA発行証明書ストア**で署名する独立したルート。SignPath Foundation版は証明書を渡さず、CI作成のGitHub artifactをサービス側で署名する**別ルート**です。既存PowerShellへ無理に組み込まず併用・切り分けする。
 - GitHub-hosted runner、GitHub Actions artifact、SignPath GitHub Appが公式のTrusted Build System連携に必要。署名キーやAPI tokenをGit管理しない。
-- `LICENSE` がない現状で、SignPathにOSS条件を満たすと表明しない。
+- ルート `LICENSE` にMITを適用済み。ただし、第三者依存物の適合、リリース公開、MFA/役割確認などSignPathの全条件を満たすことは未確認。
 - 自己署名は一般PCでの信頼獲得にならない。SignPathの申請承認とApex Oneの検出解消は別の問題。
 - 現状の`work/*`開発ブランチを自動署名・公開する設定はしない。レビュー済みタグだけを署名対象とする。
 
@@ -65,4 +65,4 @@
 - https://docs.signpath.io/trusted-build-systems/github
 - https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options
 
-この文書の状態は「準備資料の作成」であり、OSS化の正式な意思決定・署名申請・署名サービス開通・Windows実機署名検証は未完了です。
+この文書の状態は「申請準備資料」です。MITの正式な許諾・作業ブランチへの反映は完了しましたが、署名申請・サービス開通・Windows実機署名検証は未完了です。
