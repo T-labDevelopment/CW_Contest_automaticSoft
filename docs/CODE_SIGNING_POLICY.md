@@ -16,7 +16,7 @@
 
 - ソース: https://github.com/T-labDevelopment/CW_Contest_automaticSoft
 - 配布候補: https://github.com/T-labDevelopment/CW_Contest_automaticSoft/releases
-- 現状: v0.14.0の開発用Windows x64フォルダー型EXE（PyInstaller `--onedir --noupx`）は **未署名**。正式GitHub Releaseと公開ライセンスの確定・確認は別途必要です。
+- 現状: v0.14.0の開発用Windows x64フォルダー型EXE（PyInstaller `--onedir --noupx`）は **未署名**。本体のMITライセンスは `LICENSE` に掲載済みですが、正式GitHub Releaseと第三者依存物のライセンス監査はまだ必要です。
 - 署名対象案: CIでビルドされた `ICOM_CW_AutoContest.exe` のみ。他プロジェクトのDLL/EXEや外部DeepCWエンジンを、本プロジェクト名義で再署名しません。
 - Windows署名検証: PowerShell `Get-AuthenticodeSignature`、署名元とタイムスタンプの検証、SHA-256一覧照合を必須とします。
 - 配布形式: ZIP内に `ICOM_CW_AutoContest/` のフォルダー全体（EXEと依存ファイル）を含めます。自己展開型EXE・UPX圧縮は使いません。
@@ -51,7 +51,7 @@
 
 ## ライセンスと依存関係
 
-- **本リポジトリのOSI承認ライセンスはまだ未確定で、LICENSEファイルは未配置です。** 権利者が明示承認するまではSignPathのOSS条件を満たしたとは主張しません。
+- **プロジェクト本体の公開ライセンスはMITです（[LICENSE](../LICENSE)）。** 2026-12-01に権利者の許諾に基づき追加しました。これは第三者の同梱物・モデルの利用許諾を代替しないため、SignPath申請の全条件を満たしたとはまだ主張しません。
 - 組み込むPyInstaller、pyserial、sounddevice、Pythonランタイム関連、外部DeepCW/ONNXの依存関係と配布物のライセンス・第三者への帰属表記を、申請前に一覧化して照合します。
 - DeepCWのONNXモデルは現在のEXEに同梱されていません。将来の同梱時はモデルと同梱物のライセンスを別途確認します。
 
