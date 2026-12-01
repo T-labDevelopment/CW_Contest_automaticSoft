@@ -1,0 +1,74 @@
+name: Windows CW AutoContest v0.13.1 Portable Folder Validation
+
+on:
+  push:
+    branches: ["work/windows-standard-validation-v0.13.1"]
+  pull_request:
+    branches: ["work/sp-replay-diagnostics-v0.13.0"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-portable-validation:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: 'x64'
+      - name: Install test dependencies
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check -e '.[radio,audio]'
+      - name: Run all unit and Windows GUI tests
+        shell: pwsh
+        run: python -m unittest discover -s tests -v
+      - name: Build unpacked Windows folder
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Self-check portable EXE (no RF and no device connection)
+        shell: pwsh
+        run: |
+          $exe = '.\dist\ICOM_CW_AutoContest\ICOM_CW_AutoContest.exe'
+          if (!(Test-Path $exe)) { throw 'Missing onedir executable' }
+          $resultPath = Join-Path $env:RUNNER_TEMP 'cw-v0131-selfcheck.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList @('--self-check-out', $resultPath) -Wait -PassThru
+          if ($proc.ExitCode -ne 0 -or !(Test-Path $resultPath)) { throw 'Portable runtime self-check failed' }
+          $result = Get-Content -Raw $resultPath | ConvertFrom-Json
+          if ($result.transmitter_enabled -ne $false -or $result.receive_monitor_available -ne $true -or $result.cw_decoder_available -ne $true) { throw 'Unsafe or incomplete runtime state' }
+          Write-Host 'Portable runtime checked. Transmitter disabled.'
+      - name: Package complete folder and SHA256 manifest
+        shell: pwsh
+        run: |
+          $folder = Join-Path $PWD 'dist\ICOM_CW_AutoContest'
+          $output = Join-Path $PWD 'release'
+          New-Item -ItemType Directory -Force $output | Out-Null
+          $files = @(Get-ChildItem -LiteralPath $folder -File -Recurse | Sort-Object FullName)
+          if ($files.Count -le 1) { throw 'Onedir package must include dependencies' }
+          $lines = foreach ($file in $files) {
+            $relative = $file.FullName.Substring($folder.Length + 1).Replace('\','/')
+            '{0}  {1}' -f (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
+          }
+          $lines | Set-Content -Encoding utf8 (Join-Path $output 'SHA256SUMS.txt')
+          $info = [ordered]@{
+            version = '0.13.1'
+            build_type = 'PyInstaller onedir; noupx; windowed'
+            python = (& '.\.venv-build\Scripts\python.exe' --version 2>&1 | Out-String).Trim()
+            pyinstaller = '6.22.3'
+            commit = $env:GITHUB_SHA
+            code_signed = $false
+            automatic_rf_transmission = $false
+            vendor_apex_one_validation = 'not performed on GitHub runner'
+          }
+          $info | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $output 'build-info.json')
+          Compress-Archive -Path $folder -DestinationPath (Join-Path $output 'ICOM_CW_AutoContest_v0.13.1_Windows_x64_portable.zip') -CompressionLevel Optimal
+          Get-ChildItem $output | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ICOM_CW_AutoContest_v0.13.1_Windows_x64_portable
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
