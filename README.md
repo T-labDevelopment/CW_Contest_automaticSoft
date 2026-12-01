@@ -1,5 +1,16 @@
 # JARL CW AutoContest Rev.A / v0.14.0 (USB直結・RUN / S&P模擬QSO)
 
+## Code signing policy（無料コード署名の申請準備中）
+
+現行のWindows配布物は**未署名**です。SignPath Foundationへの無料申請を準備していますが、承認・発行・実署名はまだ行われていません。
+
+- [Code signing policy / コード署名ポリシー](docs/CODE_SIGNING_POLICY.md)（草案）
+- [SignPath Foundation申請チェックリスト](docs/SIGNPATH_FOUNDATION_APPLICATION_CHECKLIST_2026-12-01.md)（不足事項・申請文案）
+- [SignPath Foundation申請ページ](https://signpath.org/apply)
+- OSI承認ライセンスは未決定です。権利者の明示許諾なしに`LICENSE`を追加しません。
+- SignPath署名が実施されても、SmartScreenやApex Oneによる警告が確実に消えるとは限りません。
+
+
 **IC-7300（初代）を第一基準機として維持し、ICOM USB/BT(SPP) CI-V対応機種の読取を追加したWindows CWコンテスト交信試作**。
 
 **Windowsコード署名（v0.14.0後付け配布工程）：** Windows証明書ストア内の信頼されたコード署名証明書を使い、`scripts/sign_windows_release.ps1`でオンディア実行ファイルのAuthenticode署名・RFC3161タイムスタンプ・厳格な署名検証を実行可能にした。`scripts/verify_signed_release_windows.ps1`で署名と配布ファイルのSHA-256を再確認する。**署名証明書未提供のため、署名済みEXE自体はまだ生成していない**。未署名のGitHub Actions成果物は引き続き`code_signed=false`。詳細は[`docs/WINDOWS_AUTHENTICODE_SIGNING.md`](docs/WINDOWS_AUTHENTICODE_SIGNING.md)。
@@ -50,7 +61,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m cwcontest desktop
 ```
 
-Windowsで単独実行EXEをビルドするには `powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1` を実行。生成物は `dist\IC7300_CW_AutoContest.exe`（**ビルドがWindowsで成功した場合のみ**）。この環境ではWindows実行ファイルの生成・検証は未実施。
+Windowsで単独実行EXEをビルドするには `powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1` を実行。生成物は `dist\ICOM_CW_AutoContest\ICOM_CW_AutoContest.exe`（フォルダー全体を配布）（**ビルドがWindowsで成功した場合のみ**）。この環境ではWindows実行ファイルの生成・検証は未実施。
 
 ## 動作環境
 
