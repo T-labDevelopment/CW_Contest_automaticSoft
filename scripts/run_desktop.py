@@ -15,7 +15,7 @@ def main() -> None:
         import sounddevice        # bundled optional Windows Audio dependency
         from cwcontest import audio_cw, core, desktop_data, receive_monitor
         Path(sys.argv[2]).write_text(json.dumps({
-            "application": "IC7300_CW_AutoContest",
+            "application": "ICOM_CW_AutoContest",
             "packed_modules": ["tkinter", "sqlite3", "serial", "sounddevice", "cwcontest"],
             "cw_decoder_available": callable(audio_cw.decode_wav),
             "receive_monitor_available": callable(receive_monitor.decode_file),
