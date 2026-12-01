@@ -1,6 +1,6 @@
 # Alternative Windows pilot: run directly from checked-out Python source.
 # Requires locally installed official Python 3.13 x64 and internet for initial pip install.
-param([switch]$Reinstall)
+param([switch]$Reinstall, [switch]$IC705Pilot)
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $project
@@ -18,5 +18,9 @@ if ($Reinstall) {
     if ($LASTEXITCODE -ne 0) { throw 'App dependency installation failed' }
 }
 $env:PYTHONPATH = Join-Path $project 'src'
-& $python scripts/run_desktop.py
+if ($IC705Pilot) {
+    & $python scripts/run_desktop.py --ic705-receive
+} else {
+    & $python scripts/run_desktop.py
+}
 if ($LASTEXITCODE -ne 0) { throw "GUI exited with error code $LASTEXITCODE" }
