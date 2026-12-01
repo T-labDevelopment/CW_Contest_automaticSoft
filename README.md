@@ -1,6 +1,8 @@
-# JARL CW AutoContest Rev.A / v0.13.0 (USB直結・RUN / S&P模擬QSO)
+# JARL CW AutoContest Rev.A / v0.13.1 (USB直結・RUN / S&P模擬QSO)
 
 **IC-7300（初代）を第一基準機として維持し、ICOM USB/BT(SPP) CI-V対応機種の読取を追加したWindows CWコンテスト交信試作**。
+
+**v0.13.1 配布改善：** Windows検証向けの配布を自己展開EXE単体から、PyInstaller --onedir --noupx の通常フォルダー版へ変更。追加でPython 3.13ソース起動手順を用意。セキュリティソフトによる検出回避や検出安全性は保証せず、Trend Micro Apex Oneでの実機評価は未実施。詳細は [`docs/WINDOWS_STANDARD_VALIDATION_v0.13.1.md`](docs/WINDOWS_STANDARD_VALIDATION_v0.13.1.md)。受信・交信ロジックはv0.13.0のまま。
 
 現在の達成範囲：
 - IC-7300 CI-Vのフレーム構築と模擬応答付き読取（周波数、CWモード、BK-IN、TX状態）、最大30文字のCWメッセージ送信コマンド、FFh中止コマンド。
