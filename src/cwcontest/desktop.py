@@ -804,6 +804,8 @@ class DesktopApp:
         try:
             while True:
                 result = self.rx_events.get_nowait()
+                if result.event == "audio_level":
+                    continue  # Continuous level telemetry belongs in the IC-705 pilot window.
                 if result.error:
                     if self.rx_trace is not None:
                         self.rx_trace.record("decoder_error" if result.origin == "DeepCW LIVE" else "audio_error",
