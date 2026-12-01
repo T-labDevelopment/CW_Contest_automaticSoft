@@ -11,7 +11,7 @@
 |---|---|---|
 | 公開ソースリポジトリ | 確認済 | GitHub public、所有者 T-labDevelopment |
 | プロジェクト本体のOSI承認OSSライセンス | **完了（作業ブランチ）** | 権利者がMITを許諾し、ルート `LICENSE` と `pyproject.toml` にMITを明記。正式申請前に申請用公開ブランチへ反映すること |
-| すべての同梱物のライセンス適合 | **未検証** | Python/PyInstaller/sounddevice/PortAudio等の同梱ファイル監査と第三者NOTICEを用意 |
+| すべての同梱物のライセンス適合 | **一次監査済み／実配布物は未検証** | [第三者ライセンス一次監査](THIRD_PARTY_LICENSE_PRELIMINARY_AUDIT_2026-12-01.md)を追加。Windows配布ZIPの全ファイル監査・第三者NOTICEは未完了 |
 | マルウェア/PUPなし | **未検証** | コード審査と実ファイル検証が必要。Trend Micro Apex Oneの先行検出も調査対象 |
 | 継続保守中 | リポジトリの開発履歴あり | 安定リリースと保守窓口の公開が必要 |
 | 対象形式の既存リリース | **未確認** | 実GitHub Releasesでv0.14.0 onedir ZIPを公開・確認してから申請（未署名と明示） |
@@ -42,7 +42,7 @@
 ## 申請前に行う作業順序
 
 1. **完了（作業ブランチ）:** 権利者の明示許諾に基づきMITを適用し、ルート `LICENSE` と `pyproject.toml` に記載。申請前にはレビューを経て公開基準ブランチ・タグへの反映を確認。
-2. 使用するライブラリ、音声処理エンジン、同梱DLL、モデルのライセンスと正規配布元、Python/PyInstallerの制約を確定してNOTICE/SBOMを用意。
+2. Python/PyInstaller/pyserial/sounddevice/PortAudio/DeepCW等の一次監査表を作成済み。引き続き実Windows配布物の全DLL・推移的依存を調べ、NOTICE/SBOMを用意。
 3. GitHub権限・MFA・Authors/Reviewers/Approversと署名用承認手順を確認して公開ポリシーを確定。
 4. GitHub Actionsの成果物をオープンなリリースタグにひも付け、リリースノート・SHA-256・未署名である旨を掲載。現行のWindows検証配布がApex Oneで検出される場合は検出名とハッシュで正規に調査。
 5. 署名予定のEXEにProductName=ICOM CW AutoContest等のファイルメタデータを確定し、SignPath Artifact Configurationと整合を確認。
