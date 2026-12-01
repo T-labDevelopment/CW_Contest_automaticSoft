@@ -22,8 +22,17 @@ def main() -> None:
             "transmitter_enabled": False,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "--ic705-receive":
+        import tkinter as tk
+        from cwcontest.ic705_pilot_gui import IC705ReceivePilotWindow
+        root = tk.Tk()
+        root.withdraw()
+        pilot = IC705ReceivePilotWindow(root)
+        root.wait_window(pilot.window)
+        root.destroy()
+        return
     if len(sys.argv) > 1:
-        raise SystemExit("Unsupported argument. Use --self-check-out PATH")
+        raise SystemExit("Unsupported argument. Use --self-check-out PATH or --ic705-receive")
     from cwcontest.desktop import main as launch_desktop
     launch_desktop()
 
