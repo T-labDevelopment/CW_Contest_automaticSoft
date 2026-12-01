@@ -3,6 +3,8 @@ name: Windows IC-705 CW RX Verification v0.15.0
 on:
   push:
     branches: ["work/ic705-receive-pilot-v0.15.0"]
+  pull_request:
+    branches: ["work/signpath-foundation-application-prep"]
   workflow_dispatch:
 
 permissions:
