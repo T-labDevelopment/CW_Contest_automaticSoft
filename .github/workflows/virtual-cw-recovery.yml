@@ -1,0 +1,36 @@
+name: Virtual selective CW contest recovery
+on:
+  push:
+    branches: ["work/virtual-cw-loopback-v0.15.0"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+      - name: Recovery grammar and lane tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m unittest discover -s tests -p test_virtual_contest_recovery.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run audio recovery scenarios and record results
+        if: always()
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_contest_recovery --out lab-recovery/report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-cw-recovery
+          path: lab-recovery/
+          if-no-files-found: warn
