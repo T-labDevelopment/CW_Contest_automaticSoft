@@ -1,0 +1,66 @@
+name: Virtual CW narrow model and CQ cycle stress
+on:
+  push:
+    branches: ["work/virtual-cw-loopback-v0.15.0"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  narrow:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+      - uses: actions/checkout@v4
+        with:
+          repository: e04/deepcw-engine
+          ref: 79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f
+          path: upstream-deepcw
+          persist-credentials: false
+      - name: Verify upstream narrow assets
+        shell: pwsh
+        run: |
+          $files = @{ "model_narrow.onnx"="904659934370f62b02cd9744bbfc1a09da88940f"; "model_narrow.onnx.json"="d59f2d2391a6f13bfa31bcd6aaf8ade6b87408c4"; "examples/python/decode_morse.py"="2807b38f11fd4268ba840498db8e654cac5d67f2" }
+          foreach ($key in $files.Keys) {
+            if ((git hash-object "upstream-deepcw/$key") -ne $files[$key]) { throw "upstream mismatch: $key" }
+          }
+      - name: Install pinned DeepCW dependencies
+        shell: pwsh
+        run: python -m pip install -e '.[deepcw]'
+      - name: Actual three-bin model multi-tone matrix
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_narrow_matrix --upstream upstream-deepcw --out lab-narrow/report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-narrow-matrix
+          path: lab-narrow/
+          if-no-files-found: warn
+  cq-stress:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+      - name: Repeat 100 virtual CQ cycles with seeded faults
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_cq_stress --cycles 100 --seed 705 --out lab-cq-stress/report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-cq-stress
+          path: lab-cq-stress/
+          if-no-files-found: warn
