@@ -67,6 +67,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m cwcontest.virtual_deepcw_bench --upstream upstream-deepcw --channel deepcw-channel --out deepcw-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual DeepCW model virtual RUN and S&P round trips
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_deepcw_qso --upstream upstream-deepcw --out deepcw-qso
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,4 +80,5 @@ jobs:
           path: |
             deepcw-report.json
             deepcw-channel/channel-report.json
+            deepcw-qso/
           if-no-files-found: warn

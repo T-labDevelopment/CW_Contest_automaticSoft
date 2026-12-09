@@ -13,3 +13,6 @@ python -m cwcontest.virtual_qualification --out lab-qualification --rounds 8
 python -m unittest discover -s tests -v
 ```
 CI also runs real model evaluation separately. Outputs contain synthetic WAV and JSON only. Tests must not be interpreted as JARL/legal authorization.
+
+## Real-model virtual QSO extension
+A persistent actual DeepCW worker now decodes each collected virtual PCM burst after reset/flush. Its result alone is used by the existing RUN/S&P FSM; Goertzel output is retained for diagnostics but is never a fallback. A separate physical no-signal gate suppresses hallucinations on empty bursts. The peer independently checks the returned CW waveform. All eight original normal/abnormal scenarios run with the real model; exact expected outcomes are required for CI success, even if a genuine recognition failure causes a safe hold. A failure must be recorded, not corrected by substituting the fixture text. Processing time excludes actual RF but includes worker reset, chunk ingestion, and flush. This is burst-fed real-model testing, not live incremental GUI decoding. No actual radio control or real log saving.
