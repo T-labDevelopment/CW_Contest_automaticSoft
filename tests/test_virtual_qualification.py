@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from cwcontest.virtual_qualification import VirtualWire, snapshot, validate_snapshot, RadioStreamLab, tournament
+from cwcontest.virtual_qualification import VirtualWire, snapshot, validate_snapshot, RadioStreamLab, tournament, RunFrequencyLock
 from cwcontest.ic7300 import IC7300, CIVError
 from cwcontest.ic705_receive import READS
 
@@ -52,6 +52,50 @@ class TestVirtualQualification(unittest.TestCase):
                 self.assertEqual(got["status"],"COMPLETE",got)
                 self.assertTrue(all(t["virtual_tx_finished"] for t in got["trace"]))
                 self.assertEqual(len(lab.wire.messages),3 if mode=="RUN" else 2)
+
+    def test_run_frequency_lock_latches_stop_on_dial_change(self):
+        lock=RunFrequencyLock(self.rig)
+        self.wire.frequency=7028000
+        self.assertEqual(lock.start().frequency_hz,7028000)
+        self.assertEqual(lock.check().frequency_hz,7028000)
+        self.wire.frequency=7028001
+        with self.assertRaises(CIVError):lock.check()
+        self.assertTrue(lock.stopped)
+        self.wire.frequency=7028000
+        with self.assertRaises(CIVError):lock.check()
+        with self.assertRaises(CIVError):lock.start()
+        self.assertEqual(self.wire.messages,[])
+        self.assertEqual(RunFrequencyLock(self.rig).start().frequency_hz,7028000)
+
+    def test_run_frequency_lock_latches_stop_on_read_failure(self):
+        lock=RunFrequencyLock(self.rig)
+        lock.start()
+        self.wire.connected=False
+        with self.assertRaises(CIVError):lock.check()
+        self.wire.connected=True
+        with self.assertRaises(CIVError):lock.check()
+        self.assertTrue(lock.stopped)
+
+    def test_run_dial_change_does_not_send_next_message(self):
+        class ChangedDial(RadioStreamLab):
+            def turn(self,step,tx=None):
+                if step==1:self.wire.frequency+=100
+                return super().turn(step,tx)
+        with tempfile.TemporaryDirectory() as tmp:
+            lab=ChangedDial("RUN","normal",Path(tmp)/"test")
+            got=lab.run()
+            self.assertEqual(got["status"],"ERROR",got)
+            self.assertIsNone(got["simulated_preview"])
+            self.assertEqual(lab.wire.messages,["CQ TEST T0TEST T0TEST"])
+            self.assertTrue(lab.run_lock.stopped)
+            self.assertEqual(lab.wire.frequency,7025100) # no automatic retune
+
+    def test_virtual_rig_rejects_tune_commands(self):
+        from cwcontest.ic7300 import make_frame,FrameParser
+        self.wire.write(make_frame(bytes.fromhex("05 00 00 30 07 00"),destination=0xa4))
+        frames=FrameParser().feed(bytes(self.wire.pending))
+        self.assertEqual(frames[-1].data,b"\xfa")
+        self.assertEqual(self.wire.frequency,7025000)
 
     def test_tournament(self):
         with tempfile.TemporaryDirectory() as tmp:

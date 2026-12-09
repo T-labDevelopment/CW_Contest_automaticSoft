@@ -21,6 +21,24 @@ class TestVirtualContestRecovery(unittest.TestCase):
         self.assertIsNone(select([a,Lane(950,.3,"T1TEST",1)],[a,b]))
         self.assertIsNone(select([a,Lane(700,.3,"T2TEST",1)],[a,Lane(700,.3,"T2TEST",1)]))
 
+    def test_strongest_eligible_regardless_of_audio_pitch(self):
+        from cwcontest.virtual_contest_recovery import scan
+        from cwcontest.virtual_qualification import render,mix
+        # Swap levels: the higher audio pitch wins; dial frequency is not moved.
+        a=scan(mix(render("T1TEST T1TEST",tone=650,amp=.30),
+                   render("T2TEST T2TEST",tone=950,amp=.60)),epoch=2)
+        b=scan(mix(render("T1TEST T1TEST",tone=650,amp=.30),
+                   render("T2TEST T2TEST",tone=950,amp=.60)),epoch=2)
+        self.assertEqual(select(a,b)[0],"T2TEST")
+        self.assertEqual(select(a,b,worked=("T2TEST",))[0],"T1TEST")
+        # The strongest unidentified or unstable signal is not a valid call.
+        strong=Lane(950,.8,"T2TES?",2)
+        weak=Lane(650,.3,"T1TEST T1TEST",2)
+        self.assertEqual(select([strong,weak],[strong,weak])[0],"T1TEST")
+        self.assertIsNone(select([strong],[strong]))
+        self.assertIsNone(select([Lane(650,float("nan"),"T1TEST",2)],
+                                 [Lane(650,.5,"T1TEST",2)]))
+
     def test_audio_scenarios(self):
         for name in ("normal","worked","retry","wrong_lane","wrong_call","conflict","epoch","silence"):
             with self.subTest(name=name):

@@ -67,8 +67,12 @@ def exact_call(text):
     return calls[0]
 
 def select(first, second, *, worked=(), local=LOCAL):
-    """Require two independently received identical call candidates.
-    No dictionary fill; no selection if same call appears in multiple lanes.
+    """RUN: select the strongest *eligible* confirmed caller by AF level.
+
+    Require two matching captures; rank by the lower of their measured
+    levels so a transient spike cannot alone win. Audio pitch and VFO
+    proximity are never ranking criteria. No dictionary fill; no selection
+    if the same call appears in multiple lanes. No radio tuning here.
     """
     if not first or not second:return None
     if len({x.epoch for x in first+second})!=1:return None
@@ -81,6 +85,9 @@ def select(first, second, *, worked=(), local=LOCAL):
         if len(matches)!=1 or sum(exact_call(x.text)==call for x in second)!=1:continue
         b=matches[0]
         if any(0<abs(b.pitch-x.pitch)<100 for x in second):continue
+        # Strength is a per-lane audio measurement, not a whole-radio S meter.
+        # Reject missing, nonfinite or negative levels rather than ranking them.
+        if not all(math.isfinite(x.strength) and x.strength>0 for x in (a,b)):continue
         possible.append((min(a.strength,b.strength),call,b))
     if not possible:return None
     _,call,lane=max(possible,key=lambda x:(x[0],x[1]))

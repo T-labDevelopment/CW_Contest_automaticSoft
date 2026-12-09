@@ -97,16 +97,58 @@ def validate_snapshot(s, expected_frequency=7025000):
         or s.break_in not in (1,2) or not classify_radio(s.frequency_hz,s.mode).eligible_for("ALL_JA")):
         raise CIVError("virtual transmit gate rejected state")
 
+class RunFrequencyLock:
+    """Virtual RUN policy: one dial frequency from start to explicit stop.
+
+    Audio lane pitch is not a VFO setting. No CAT tuning commands are issued.
+    A change or read failure latches STOP, even if the dial is restored.
+    A new instance is required for a new explicit RUN start.
+    """
+    def __init__(self, rig):
+        self.rig = rig
+        self.frequency_hz = None
+        self.stopped = False
+
+    def start(self):
+        if self.stopped or self.frequency_hz is not None:
+            raise CIVError("RUN already started or stopped; explicit new start required")
+        try:
+            s = snapshot(self.rig)
+            validate_snapshot(s, expected_frequency=s.frequency_hz)
+            self.frequency_hz = s.frequency_hz
+            return s
+        except Exception:
+            self.stopped = True
+            raise
+
+    def check(self):
+        if self.stopped or self.frequency_hz is None:
+            raise CIVError("RUN stopped or not started")
+        try:
+            s = snapshot(self.rig)
+            validate_snapshot(s, expected_frequency=self.frequency_hz)
+            return s
+        except Exception:
+            self.stopped = True
+            raise
+
+    def stop(self):
+        self.stopped = True
+
 class RadioStreamLab(StreamLab):
     """Existing PCM lab with actual CI-V read/17h driver on a fake wire."""
     def __init__(self,*args,**kw):
         super().__init__(*args,**kw)
         self.wire=VirtualWire()
         self.rig=IC7300(self.wire, timeout_s=.05, radio_address=IC705_ADDRESS)
+        self.run_lock=RunFrequencyLock(self.rig) if self.mode=="RUN" else None
 
     def turn(self,step,tx=None):
-        s=snapshot(self.rig)
-        validate_snapshot(s)
+        if self.run_lock:
+            s=self.run_lock.start() if self.run_lock.frequency_hz is None else self.run_lock.check()
+        else:
+            s=snapshot(self.rig)
+            validate_snapshot(s)
         if tx is not None:
             n=len(self.wire.messages)
             # This object has only an in-memory SerialLike, no hardware path.
@@ -120,6 +162,9 @@ class RadioStreamLab(StreamLab):
         finally:
             self.wire.tx=0
         self.trace[-1]["virtual_radio"]=asdict(s)
+        if self.run_lock:
+            self.trace[-1]["run_locked_frequency_hz"]=self.run_lock.frequency_hz
+            self.run_lock.check()
         self.trace[-1]["virtual_tx_finished"]=self.rig.read_tx_status()==0
         self.trace[-1]["virtual_civ_writes"]=list(self.wire.writes)
         return decoded
