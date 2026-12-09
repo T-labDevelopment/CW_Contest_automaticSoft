@@ -65,7 +65,7 @@ def blocks_for(text):
     pcm += bytes((-len(pcm)) % BLOCK_BYTES)
     return [pcm[i:i+BLOCK_BYTES] for i in range(0,len(pcm),BLOCK_BYTES)] + [SILENCE]*END_BLOCKS
 
-def send(write, flush, blocks, speed):
+def send(write, flush, blocks, speed, before_block=None):
     deadline = time.monotonic()
     for block in blocks:
         if speed:
@@ -73,6 +73,8 @@ def send(write, flush, blocks, speed):
             delay = deadline - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
+        if before_block is not None:
+            before_block()
         write(block)
         flush()
 
@@ -115,11 +117,28 @@ class StreamLab(VirtualLab):
         except Exception:
             self.queue.put(b"")
 
+    def on_pcm_block(self, phase):
+        """Optional owner-thread hook, called before TX / after RX block."""
+
+    def on_pcm_wait(self):
+        """Optional owner-thread hook during waiting for a peer block."""
+
+    def on_tx_audio_finished(self):
+        """Optional hook before waiting for the peer's RX audio."""
+
     def _read(self):
-        try:
-            return self.queue.get(timeout=5)
-        except Empty as exc:
-            raise TimeoutError("peer PCM read timeout") from exc
+        deadline=time.monotonic()+5
+        while True:
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise TimeoutError("peer PCM read timeout")
+            try:
+                block=self.queue.get(timeout=min(.1,remaining))
+            except Empty:
+                self.on_pcm_wait()
+                continue
+            self.on_pcm_block("RX")
+            return block
 
     def turn(self, step, tx=None):
         entry = {"step": step, "planned_tx": tx, "virtual_only": True,
@@ -140,7 +159,9 @@ class StreamLab(VirtualLab):
             save_pcm(path, b"".join(tx_blocks))
             entry["tx_wav"] = path.name
         started = time.monotonic()
-        send(self.proc.stdin.write, self.proc.stdin.flush, tx_blocks, self.speed)
+        send(self.proc.stdin.write, self.proc.stdin.flush, tx_blocks, self.speed,
+             before_block=lambda: self.on_pcm_block("TX"))
+        self.on_tx_audio_finished()
         sent = time.monotonic()
         burst = receive(self._read)
         decoded = decode_samples([v[0]/32768 for v in struct.iter_unpack("<h",burst.pcm)], RATE, TONE)

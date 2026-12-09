@@ -9,3 +9,6 @@
 - https://www.jarl.org/Japanese/1_Tanoshimo/1-1_Contest/allja_rules.html
 - https://www.jarl.org/Japanese/1_Tanoshimo/1-1_Contest/acag_rules.html
 - https://www.jarl.org/Japanese/1_Tanoshimo/1-1_Contest/q_and_a.html
+
+## PCM区間内監視（v0.5追加検証）
+仮想RUNのPCM送信前・受信ブロック後に100ms相当（20ms×5）または経過100msで読み取りを行う。受信パイプ待ちも100msごとに確認する。同じシリアル所有スレッドで周波数・モード・BK-IN・TX状態を照合し、別スレッドからCI-Vを同時操作しない。送信中の異常では仮想CI-V 17 FF停止を試み、通信断で停止要求を送れない場合は未送信として記録する。以後の応答・QSO成立を禁止。RX開始前に仮想TX状態を解除。監視はブロック境界と受信待ちで行い、PCM書込や推論処理中のブロック、短時間変化、実機停止遅延を保証しない。100msは仮想試験の設定であり実機制御周期の確定ではない。実機VFOロック、RIT/XIT/SPLIT、物理インターロックは未実装。

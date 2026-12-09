@@ -132,6 +132,24 @@ class RunFrequencyLock:
             self.stopped = True
             raise
 
+    def poll(self, expected_tx=0):
+        """Fast read-only check, same serial owner as TX, no concurrent parser.
+
+        Virtual TX has a defined state. Real transceiver timing is not modeled
+        as a verified physical TX indication. A failed read always stops RUN.
+        """
+        if self.stopped or self.frequency_hz is None:
+            raise CIVError("RUN stopped or not started")
+        try:
+            if (self.rig.read_frequency_hz()!=self.frequency_hz
+                or self.rig.read_mode()!="CW"
+                or self.rig.read_break_in() not in (1,2)
+                or self.rig.read_tx_status()!=expected_tx):
+                raise CIVError("RUN in-burst monitor rejected radio state")
+        except Exception:
+            self.stopped=True
+            raise
+
     def stop(self):
         self.stopped = True
 
@@ -142,6 +160,33 @@ class RadioStreamLab(StreamLab):
         self.wire=VirtualWire()
         self.rig=IC7300(self.wire, timeout_s=.05, radio_address=IC705_ADDRESS)
         self.run_lock=RunFrequencyLock(self.rig) if self.mode=="RUN" else None
+        self.pcm_blocks_since_poll=0
+        self.last_poll=0.0
+        self.poll_count=0
+        self.pcm_tx_active=False
+
+    def _poll_run(self, force=False):
+        if not self.run_lock:
+            return
+        if (force or self.pcm_blocks_since_poll>=5 or
+                time.monotonic()-self.last_poll>=.1):
+            self.run_lock.poll(expected_tx=int(self.pcm_tx_active))
+            self.poll_count+=1
+            self.pcm_blocks_since_poll=0
+            self.last_poll=time.monotonic()
+
+    def on_pcm_block(self,phase):
+        self.pcm_blocks_since_poll+=1
+        self._poll_run()
+
+    def on_pcm_wait(self):
+        self._poll_run(force=True)
+
+    def on_tx_audio_finished(self):
+        # Virtual keying ends before receiving the other station's audio.
+        self.wire.tx=0
+        self.pcm_tx_active=False
+        self._poll_run(force=True)
 
     def turn(self,step,tx=None):
         if self.run_lock:
@@ -149,25 +194,49 @@ class RadioStreamLab(StreamLab):
         else:
             s=snapshot(self.rig)
             validate_snapshot(s)
-        if tx is not None:
-            n=len(self.wire.messages)
-            # This object has only an in-memory SerialLike, no hardware path.
-            self.rig.transmit_once(tx,user_armed=True,radio_menu_confirmed=True)
-            if len(self.wire.messages)!=n+1 or self.rig.read_tx_status()!=1:
-                raise CIVError("virtual CW command not accepted")
-            tx=self.wire.messages[-1]  # use exact text received by virtual rig
-            # completion of modeled keying is represented by PCM transmission
+        before_trace=len(self.trace)
+        before_polls=self.poll_count
         try:
+            if tx is not None:
+                n=len(self.wire.messages)
+                # This object has only an in-memory SerialLike, no hardware path.
+                self.rig.transmit_once(tx,user_armed=True,radio_menu_confirmed=True)
+                if len(self.wire.messages)!=n+1 or self.rig.read_tx_status()!=1:
+                    raise CIVError("virtual CW command not accepted")
+                tx=self.wire.messages[-1]
+                self.pcm_tx_active=True
+            self._poll_run(force=True)
             decoded=super().turn(step,tx)
+            if self.run_lock:
+                self.run_lock.check()
+            self.trace[-1]["virtual_radio"]=asdict(s)
+            if self.run_lock:
+                self.trace[-1]["run_locked_frequency_hz"]=self.run_lock.frequency_hz
+            self.trace[-1]["virtual_tx_finished"]=self.rig.read_tx_status()==0
+            self.trace[-1]["virtual_civ_writes"]=list(self.wire.writes)
+            return decoded
+        except Exception as exc:
+            if self.run_lock:
+                self.run_lock.stop()
+            # Only the virtual wire is touched here. Do not claim abort ACK
+            # or real RF cessation when the connection is lost.
+            abort_requested=False
+            if self.pcm_tx_active or self.wire.tx:
+                try:
+                    self.rig.abort()
+                    abort_requested=True
+                except Exception:
+                    pass
+            if len(self.trace)>before_trace:
+                self.trace[-1].update(run_stopped=bool(self.run_lock),
+                    stop_reason=str(exc),virtual_abort_requested=abort_requested,
+                    virtual_civ_writes=list(self.wire.writes))
+            raise
         finally:
             self.wire.tx=0
-        self.trace[-1]["virtual_radio"]=asdict(s)
-        if self.run_lock:
-            self.trace[-1]["run_locked_frequency_hz"]=self.run_lock.frequency_hz
-            self.run_lock.check()
-        self.trace[-1]["virtual_tx_finished"]=self.rig.read_tx_status()==0
-        self.trace[-1]["virtual_civ_writes"]=list(self.wire.writes)
-        return decoded
+            self.pcm_tx_active=False
+            if len(self.trace)>before_trace:
+                self.trace[-1]["run_inburst_polls"]=self.poll_count-before_polls
 
 def render(text,wpm=20,tone=700,amp=.6,noise=0.0,qsb=0.0,seed=1):
     """Deterministic synthetic test signals, no RF. Gaussian noise RMS."""
