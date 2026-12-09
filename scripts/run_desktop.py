@@ -22,6 +22,27 @@ def main() -> None:
             "transmitter_enabled": False,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--virtual-self-check-out":
+        # Exercise the same frozen-app virtual adapter without real devices.
+        import tempfile
+        from cwcontest.virtual_app_adapter import GuiRadioLab
+        from cwcontest.virtual_loop import EXPECTED
+        with tempfile.TemporaryDirectory() as tmp:
+            results=[]
+            for (mode,scenario),expected in EXPECTED.items():
+                r=GuiRadioLab(mode,scenario,Path(tmp)/(mode+"-"+scenario)).run()
+                results.append({"mode":mode,"scenario":scenario,"status":r["status"],
+                    "passed":r["status"]==expected and not r["rf_enabled"] and not r["real_log_written"],
+                    "preview":r["simulated_preview"]})
+            ok=all(r["passed"] for r in results)
+            Path(sys.argv[2]).write_text(json.dumps({"passed":ok,"cases":results,
+                "rf_enabled":False,"real_log_written":False},indent=2),encoding="utf-8")
+        if not ok:raise SystemExit(1)
+        return
+    if len(sys.argv) == 2 and sys.argv[1] == "--virtual-contest":
+        from cwcontest.virtual_app_gui import main as launch_virtual
+        launch_virtual()
+        return
     if len(sys.argv) > 1 and sys.argv[1] == "--ic705-receive":
         import tkinter as tk
         from cwcontest.ic705_pilot_gui import IC705ReceivePilotWindow
@@ -32,7 +53,7 @@ def main() -> None:
         root.destroy()
         return
     if len(sys.argv) > 1:
-        raise SystemExit("Unsupported argument. Use --self-check-out PATH or --ic705-receive")
+        raise SystemExit("Unsupported argument. Use --self-check-out PATH, --ic705-receive, --virtual-contest or --virtual-self-check-out PATH")
     from cwcontest.desktop import main as launch_desktop
     launch_desktop()
 

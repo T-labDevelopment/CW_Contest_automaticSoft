@@ -1,0 +1,63 @@
+name: Windows virtual contest GUI integration build
+on:
+  push:
+    branches: ["work/virtual-cw-loopback-v0.15.0"]
+    paths:
+      - 'src/cwcontest/virtual_app*'
+      - 'src/cwcontest/desktop.py'
+      - 'scripts/run_desktop.py'
+      - 'tests/test_virtual_app*'
+      - '.github/workflows/windows-virtual-app.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+      - name: Install existing app pins
+        shell: pwsh
+        run: python -m pip install -e '.[radio,audio]'
+      - name: Full application and GUI regression
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build existing portable onedir application
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Test packed virtual adapter and receive-only entry point
+        shell: pwsh
+        run: |
+          $exe = '.\dist\ICOM_CW_AutoContest\ICOM_CW_AutoContest.exe'
+          New-Item release -ItemType Directory -Force | Out-Null
+          foreach ($pair in @(@('--self-check-out','rx-selfcheck.json'),@('--virtual-self-check-out','virtual-selfcheck.json'))) {
+            $output = Join-Path (Resolve-Path release).Path $pair[1]
+            $proc = Start-Process -FilePath $exe -ArgumentList @($pair[0], ('"' + $output + '"')) -PassThru -Wait
+            if ($proc.ExitCode -ne 0 -or !(Test-Path $output)) { throw "Packed self-check failed: $($pair[0])" }
+          }
+          $rx=Get-Content release/rx-selfcheck.json -Raw | ConvertFrom-Json
+          $v=Get-Content release/virtual-selfcheck.json -Raw | ConvertFrom-Json
+          if ($rx.transmitter_enabled -ne $false -or $v.rf_enabled -ne $false -or $v.real_log_written -ne $false -or $v.passed -ne $true -or $v.cases.Count -ne 8) { throw 'Unsafe or incomplete packed build' }
+          Get-Content release/virtual-selfcheck.json -Raw
+      - name: Bundle and hash portable folder
+        shell: pwsh
+        run: |
+          $dir=(Resolve-Path 'dist/ICOM_CW_AutoContest').Path
+          Get-ChildItem -LiteralPath $dir -Recurse -File | Sort-Object FullName | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($dir.Length+1).Replace('\','/')
+          } | Set-Content release/SHA256SUMS.txt -Encoding utf8
+          @{commit=$env:GITHUB_SHA; host_version='0.15.0'; virtual_gui='pilot'; code_signed=$false; actual_rf_tested=$false; decoder='Goertzel'; deepcw_bundled=$false} | ConvertTo-Json | Set-Content release/build-info.json
+          Compress-Archive -Path 'dist/ICOM_CW_AutoContest' -DestinationPath 'release/ICOM_CW_AutoContest_virtual_GUI_Windows_x64.zip'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ICOM_CW_AutoContest_virtual_GUI_Windows_x64
+          path: release/*
+          if-no-files-found: warn

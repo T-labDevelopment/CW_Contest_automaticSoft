@@ -261,6 +261,7 @@ class DesktopApp:
         self.radio_connect_button.pack(side="left")
         ttk.Button(line, text="切断", command=self._disconnect_radio).pack(side="left", padx=(8, 0))
         ttk.Button(line, text="IC-705受信実機検証", command=self._open_ic705_receive_pilot).pack(side="left", padx=(9, 0))
+        ttk.Button(radio_frame, text="仮想コンテスト試験（RF禁止）", command=self._open_virtual_contest).pack(anchor="w", pady=(7, 0))
         ttk.Label(radio_frame, textvariable=self.radio_ident_var).pack(anchor="w", pady=(7, 2))
         ttk.Label(radio_frame, textvariable=self.radio_var).pack(anchor="w", pady=(2, 3))
         ttk.Label(radio_frame, textvariable=self.worked_var).pack(anchor="w")
@@ -1016,6 +1017,19 @@ class DesktopApp:
         """Independent RX-only validation; no station/contest setup required."""
         from .ic705_pilot_gui import IC705ReceivePilotWindow
         return IC705ReceivePilotWindow(self.root, self.storage)
+
+    def _open_virtual_contest(self):
+        """Launch isolated app process; never pass the real storage/settings."""
+        import subprocess
+        import sys
+        args = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            args.append(str(Path(__file__).resolve().parents[2]/"scripts/run_desktop.py"))
+        args.append("--virtual-contest")
+        try:
+            return subprocess.Popen(args)
+        except OSError as exc:
+            messagebox.showerror("仮想試験起動",str(exc),parent=self.root)
 
     def _connect_radio(self):
         try:
