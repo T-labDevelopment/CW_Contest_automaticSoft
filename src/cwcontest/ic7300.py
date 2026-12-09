@@ -203,4 +203,4 @@ class IC7300:
 
     def abort(self):
         # This is allowed even when the transmit arm is disabled.
-        self.serial.write(make_cw_abort_frame())
+        self.serial.write(make_frame(b"\x17\xff", destination=self.radio_address))
