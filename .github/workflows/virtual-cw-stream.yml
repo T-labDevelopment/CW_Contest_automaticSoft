@@ -1,0 +1,41 @@
+name: Virtual CW persistent PCM lab
+on:
+  push:
+    branches: ["work/virtual-cw-loopback-v0.15.0"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stream:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+      - name: WAV regression and PCM scenario tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m unittest discover -s tests -p "test_virtual*.py" -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real-time paced S&P
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_stream --mode SP --scenario normal --speed 1 --out lab-results/sp-stream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Real-time paced RUN
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD/src"
+          python -m cwcontest.virtual_stream --mode RUN --scenario normal --speed 1 --out lab-results/run-stream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: virtual-cw-stream-results
+          path: lab-results/
+          if-no-files-found: warn

@@ -15,7 +15,7 @@ DOT = RATE * 6 // 100  # 60 ms at 20 WPM
 LOCAL, REMOTE, OTHER = "T0TEST", "T1TEST", "T2TEST"
 LOCAL_NR, REMOTE_NR = "10M", "13P"
 
-def write_audio(path, text):
+def synthesize_pcm(text):
     samples = bytearray()
     def emit(key, units):
         count = DOT * units
@@ -33,9 +33,17 @@ def write_audio(path, text):
                 if i: emit(False, 1)
                 emit(True, 1 if symbol == "." else 3)
     emit(False, 7)
+    return bytes(samples)
+
+
+def save_pcm(path, pcm):
     with wave.open(str(path), "wb") as f:
         f.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-        f.writeframes(samples)
+        f.writeframes(pcm)
+
+
+def write_audio(path, text):
+    save_pcm(path, synthesize_pcm(text))
 
 def read_audio(path):
     """Independent fixed-speed amplitude decoder, appropriate for clean test TX."""
@@ -45,6 +53,10 @@ def read_audio(path):
         if f.getnframes() > RATE * 90:
             raise ValueError("audio too long")
         pcm = f.readframes(f.getnframes())
+    return decode_pcm_reference(pcm)
+
+
+def decode_pcm_reference(pcm):
     values = [x[0] for x in struct.iter_unpack("<h", pcm)]
     block = RATE // 100
     flags = [max(map(abs, values[i:i+block]), default=0) > 5000
@@ -63,8 +75,7 @@ def read_audio(path):
     if symbols: out.append(REVERSE[symbols])
     return "".join(out).strip()
 
-def exchange(mode, scenario, step, incoming, outgoing):
-    """Peer only emits a response after checking the received *audio*."""
+def expected_exchange(mode, scenario, step):
     if mode == "RUN":
         expected, answer = [
             (f"CQ TEST {LOCAL} {LOCAL}", REMOTE),
@@ -84,6 +95,12 @@ def exchange(mode, scenario, step, incoming, outgoing):
         if scenario == "silence" and step == 1: answer = ""
         if scenario == "bad_nr" and step == 2: answer = "5NN 13"
         if scenario == "missing_tu" and step == 3: answer = ""
+    return expected, answer
+
+
+def exchange(mode, scenario, step, incoming, outgoing):
+    """Peer only emits a response after checking the received *audio*."""
+    expected, answer = expected_exchange(mode, scenario, step)
     if bool(incoming) != bool(expected):
         raise ValueError("unexpected presence/absence of transmitted audio")
     if incoming and read_audio(incoming) != expected:
